@@ -44,6 +44,30 @@
             host.module
           ];
         };
+      # Ubuntu K3s nodes evaluate only the shared K3s module; Ansible applies
+      # the result (provisioning/ansible/roles/k3s).
+      mkUbuntuHost =
+        host:
+        let
+          evaluated = nixpkgs.lib.evalModules {
+            modules = [
+              ./provisioning/k3s/module.nix
+              {
+                options.assertions = nixpkgs.lib.mkOption {
+                  type = nixpkgs.lib.types.listOf nixpkgs.lib.types.unspecified;
+                  default = [ ];
+                };
+                config._module.args.pkgs = nixpkgs.legacyPackages.${host.system};
+              }
+              host.module
+            ];
+          };
+          failed = map (a: a.message) (builtins.filter (a: !a.assertion) evaluated.config.assertions);
+        in
+        if failed != [ ] then
+          throw "\nFailed assertions:\n- ${nixpkgs.lib.concatStringsSep "\n- " failed}"
+        else
+          evaluated.config.homelab;
       # NixOS minimal installer that accepts the site's SSH keys for root, so
       # `just install` can reach a freshly booted USB without console setup.
       installer = nixpkgs.lib.nixosSystem {
@@ -58,6 +82,8 @@
     in
     {
       nixosConfigurations = nixpkgs.lib.mapAttrs (_: mkNode) site.hosts;
+      # `just k3s-vars <alias>` reads ubuntuHosts.<alias>.k3s.ansibleVars.
+      ubuntuHosts = nixpkgs.lib.mapAttrs (_: mkUbuntuHost) (site.ubuntuHosts or { });
       packages.x86_64-linux.installer-iso = installer.config.system.build.isoImage;
 
       devShells = forAll (pkgs: {
@@ -77,6 +103,9 @@
             pkgs.clevis
             pkgs.jose
             pkgs.xkcdpass
+            # Private-home cluster administration (untracked local/private-home.md).
+            pkgs.kubectl
+            pkgs.fluxcd
           ];
         };
         # Local UEFI + TPM2 VMs and a throwaway Tang server

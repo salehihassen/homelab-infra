@@ -28,5 +28,24 @@
         # hardware.facter.reportPath = ./example-node.facter.json;
       };
     };
+
+    # Ubuntu hosts that run K3s. Only the homelab.k3s options apply; Ansible
+    # installs the result (`just k3s-vars`, then `just apply`).
+    ubuntuHosts.example-ubuntu-server = {
+      system = "x86_64-linux";
+      module = {
+        homelab.k3s = {
+          enable = true;
+          nodeIp = "192.0.2.10";
+          tlsSan = [ "example-ubuntu-server.tailnet.example" ];
+          # A host that also runs Compose: reserve its share of memory, since
+          # the scheduler can't see Docker's containers.
+          settings.kubelet-arg = [
+            "system-reserved=memory=4Gi"
+            "kube-reserved=memory=512Mi"
+          ];
+        };
+      };
+    };
   };
 }

@@ -2,24 +2,28 @@
 
 Reproducible setup for Ubuntu Server 26.04 and NixOS hosts in the private K3s
 cluster. Ubuntu hosts are configured with Ansible. NixOS hosts are installed
-with disko + nixos-anywhere from this repository's flake.
+with disko + nixos-anywhere from this repository's flake. K3s is defined once,
+in Nix, for both.
 
-Status: phase 3. NixOS nodes install, unlock, enroll and grow storage end to
-end in a local UEFI + TPM2 VM. Ubuntu Autoinstall media and the Ubuntu side of
-enrollment come next; K3s comes after that.
+Status: phase 4. NixOS nodes install, unlock, enroll and grow storage end to
+end in a local UEFI + TPM2 VM. Ubuntu hosts run K3s from the same Nix
+definition, tested on a disposable Ubuntu 26.04 VM. Ubuntu Autoinstall media
+and the Ubuntu side of enrollment come next.
 
 ## Layout
 
 ```
 provisioning/
-  justfile                 # harvest, check, apply, lint; iso, secrets, install,
-                           # enroll, vdo, deploy for NixOS nodes
+  justfile                 # harvest, check, apply, lint; k3s-vars, k3s-credentials;
+                           # iso, secrets, install, enroll, vdo, deploy for NixOS nodes
+  k3s/module.nix           # K3s version and settings for every node, either OS
   harvest/harvest-host.sh  # read-only record of an existing host's setup
   enroll/luks-enroll.sh    # recovery passphrases + clevis TPM2-or-Tang (both OSes)
   nixos/
     modules/node.nix       # base node: boot, SSH, admin user, Tailscale, portable-core
     modules/storage.nix    # disko layout and the optional VDO mount
     modules/unlock.nix     # initrd clevis, initrd SSH fallback
+    modules/k3s.nix        # k3s/module.nix through services.k3s
     site.example/          # placeholder site flake; the real one is local/nixos-site
   vm-test/                 # UEFI + TPM2 QEMU VM and a throwaway Tang server
   ansible/
@@ -32,12 +36,14 @@ provisioning/
       ssh/                 # authorized keys, sshd authentication drop-in
       tailscale/           # apt repository and package; joining happens at enrollment
       docker/              # Docker Engine for Compose hosts, mount-ordering drop-in
+      nix/                 # Ubuntu's Nix daemon, for pinned packages from cache.nixos.org
+      k3s/                 # K3s from the site flake's settings (`just k3s-vars`)
   k3s/                     # reviewed K3s config examples
 ```
 
 Real host names, addresses, the admin user and per-host settings live only in
 the untracked `local/ansible/inventory.yaml` and
-`local/ansible/host_vars/<alias>.yaml`. Secrets never go in either: roles that
+`local/ansible/host_vars/<alias>/` directory. Secrets never go in either: roles that
 need one (Tailscale auth keys, K3s tokens, LUKS passphrases) will read it from
 a file generated at enrollment time.
 
@@ -116,6 +122,26 @@ then run the same recipes with `NODE_SSH_OPTS="-o Port=2201 ..."`. Tested so
 far: install, unattended first boot through Tang, enrollment, unlock with Tang
 up, TPM2 only, and recovery passphrase over initrd SSH with a blank TPM,
 `REBIND=1` after a TPM swap, VDO creation, online growth and reboots.
+
+## K3s
+
+`k3s/module.nix` sets the K3s release (from nixpkgs) and `config.yaml` for
+every node: cluster ranges, Traefik and ServiceLB off, Secrets encrypted at
+rest. Per-host values (node address, API names, memory reservations) go in the
+site flake, under `hosts.<alias>.module` for NixOS nodes and
+`ubuntuHosts.<alias>.module` for Ubuntu hosts.
+
+- NixOS nodes set `homelab.k3s.enable` and get `services.k3s` with `deploy`.
+- Ubuntu hosts in the inventory's `k3s_nodes` group get the `nix` and `k3s`
+  roles. `just k3s-vars <alias>` exports the package's store path and config
+  for Ansible, then `check` and `apply` as usual. The host's Nix daemon
+  downloads that exact path from cache.nixos.org; nothing is built there.
+  Docker and Compose stacks keep running beside it.
+- `just k3s-credentials <alias> <target> <api-host>` copies a server's
+  kubeconfig and join token to `local/secrets/<alias>/`.
+
+The cluster itself and its first app: setup steps are in the untracked
+`local/private-home.md`.
 
 ## Recording an existing host
 

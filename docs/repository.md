@@ -26,7 +26,7 @@ inventory.yaml            # service -> host alias, URL variable, data, backup, e
 RUNBOOK.md                # rebuild, restore, secrets, day-to-day operations
 docs/                     # backups format, agent telemetry, archived services
 scripts/                  # validation, dependency/backup/private-identifier checks
-kubernetes/               # public Flux root, new Kaneo instance and PostgreSQL
+kubernetes/               # Flux roots (public-edge, private-home) and their apps
 provisioning/              # host setup: Ansible roles, NixOS node modules, enrollment, justfile (README inside)
   k3s/                    # reviewed-by-operator K3s config examples
 local/                    # untracked: real host names, domains, scan patterns
@@ -52,6 +52,7 @@ Anything that identifies a real deployment stays in untracked files:
 - `hosts/<host>/backup/host.local.yaml`: personal backup paths.
 - `/etc/infra-backup/backup.env`: restic repository and host tag.
 - `local/site.md`: which alias is which real machine, DNS and backup details.
+- `local/private-home.md`: private-home cluster setup and Speakable cutover steps.
 - `local/private-patterns.txt`: extended regexes for real host names, domains,
   usernames and addresses. `scripts/check-private.sh` (run by the pre-commit
   hook and `validate-stack.sh`) fails if any tracked file or path matches.

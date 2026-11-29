@@ -1,0 +1,11 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# Pods keep running while K3s restarts (KillMode=process).
+- name: Restart K3s
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: restarted
+  tags: [service]

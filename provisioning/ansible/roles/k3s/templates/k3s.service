@@ -1,0 +1,24 @@
+# Managed by homelab-infra provisioning/ansible (k3s role). The same settings
+# as K3s's own installer and the NixOS services.k3s module.
+[Unit]
+Description=Lightweight Kubernetes (K3s {{ k3s_role }})
+Documentation=https://docs.k3s.io
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type={{ 'notify' if k3s_role == 'server' else 'exec' }}
+ExecStart={{ k3s_profile }}/bin/k3s {{ k3s_role }} --config /etc/rancher/k3s/config.yaml
+# Stopping or restarting K3s leaves Pods running.
+KillMode=process
+Delegate=yes
+Restart=always
+RestartSec=5s
+LimitNOFILE=1048576
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

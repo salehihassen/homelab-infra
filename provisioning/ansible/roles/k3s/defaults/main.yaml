@@ -1,0 +1,7 @@
+---
+# k3s_package, k3s_role and k3s_config come from the site flake, the same
+# K3s module NixOS nodes use: `just k3s-vars <alias>` writes them to the
+# untracked local/ansible/host_vars/<alias>/k3s.json.
+
+# Nix profile that keeps the pinned K3s package installed (a GC root).
+k3s_profile: /nix/var/nix/profiles/homelab-k3s

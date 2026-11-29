@@ -240,11 +240,19 @@ def check_twenty():
                   f"Twenty {label(deployment)}: use only its own application credentials Secret")
 
 
+# Variables the root Kustomization substitutes from the cluster-settings
+# Secret. Only cluster roots go through that substitution.
+CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}")
+
+
 def check_no_unresolved_variables(path):
+    allowed = CLUSTER_SETTINGS if path.startswith("kubernetes/clusters/") else ()
     for doc in render(path):
         if annotation(doc, "kustomize.toolkit.fluxcd.io/substitute") == "disabled":
             continue
-        text = yaml.safe_dump(doc).replace("${GIT_REPOSITORY_URL}", "")
+        text = yaml.safe_dump(doc)
+        for variable in allowed:
+            text = text.replace(variable, "")
         check("${" not in text, f"{path} {label(doc)}: unresolved ${{...}} variable")
 
 

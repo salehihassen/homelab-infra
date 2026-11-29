@@ -16,6 +16,7 @@ in
   imports = [
     ./storage.nix
     ./unlock.nix
+    ./k3s.nix
   ];
 
   options.homelab.node = {

@@ -19,7 +19,7 @@
     that:
       - ssh_authorized_keys | length > 0 or
         (ssh_current_keys.content is defined and
-         (ssh_current_keys.content | b64decode | regex_search('^ssh-|^ecdsa-|^sk-', multiline=True)))
+         (ssh_current_keys.content | b64decode) is regex('^(ssh-|ecdsa-|sk-)', multiline=True))
     fail_msg: "{{ admin_user }} has no authorized SSH key; set ssh_authorized_keys or keep ssh_password_authentication."
   when: not ssh_password_authentication
 
