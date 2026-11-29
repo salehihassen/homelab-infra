@@ -1,0 +1,73 @@
+# Markdown-to-speech-text converter, moved from server-1's Compose stack.
+# Stateless. Its config (speakable-config) and policy-proxy client key
+# (speakable-cpa-key) are created at bootstrap (untracked local/private-home.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: speakable
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: speakable
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: speakable
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: speakable
+          image: speakable:sha-da1c2164ff131684709f102c0ba0bbfd372d5af3@sha256:767e28c81850b012fb1fd7332f1373ea6ee0861c57077d068758d3552c336ce9
+          env:
+            - name: SPEAKABLE_CONFIG
+              value: /app/config.yaml
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /app/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            # config.yaml's llm.api_key_file points here.
+            - name: cpa-key
+              mountPath: /run/secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: speakable-config
+        - name: cpa-key
+          secret:
+            secretName: speakable-cpa-key
+            items:
+              - {key: speakable_cpa_key, path: speakable_cpa_key}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}

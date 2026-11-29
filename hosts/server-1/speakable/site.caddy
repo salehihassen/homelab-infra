@@ -7,7 +7,9 @@ https://{$SPEAK_DOMAIN} {
 		max_size 256KB
 	}
 
-	reverse_proxy http://127.0.0.1:8900 {
+	# The Compose container by default; the K3s Service's fixed ClusterIP
+	# (10.43.80.10:8000) once SPEAK_UPSTREAM is set in routing.env.
+	reverse_proxy http://{$SPEAK_UPSTREAM:127.0.0.1:8900} {
 		header_up -Tailscale-*
 	}
 }

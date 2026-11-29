@@ -1,0 +1,23 @@
+---
+# The Nix daemon from Ubuntu's own archive. It only fetches from
+# cache.nixos.org with that cache's built-in signing key; no extra users or
+# keys are trusted. Roles like k3s install pinned store paths through it.
+- name: Install the Nix daemon
+  ansible.builtin.apt:
+    name: nix-setup-systemd
+    state: present
+
+- name: Let the admin user query and build through the daemon
+  ansible.builtin.user:
+    name: "{{ admin_user }}"
+    groups: [nix-users]
+    append: true
+
+# The package starts the daemon itself; its socket unit then refuses to
+# start, so manage the service.
+- name: Enable the Nix daemon
+  ansible.builtin.systemd_service:
+    name: nix-daemon.service
+    enabled: true
+    state: started
+  tags: [service]

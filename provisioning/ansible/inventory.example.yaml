@@ -1,6 +1,8 @@
 # Copy to local/ansible/inventory.yaml (untracked) and fill in real values.
-# Per-host settings go in local/ansible/host_vars/<alias>.yaml, which Ansible
-# loads automatically from beside the inventory.
+# Per-host settings go in local/ansible/host_vars/<alias>/*.yaml, which Ansible
+# loads automatically from beside the inventory. Use the directory form:
+# `just k3s-vars` writes k3s.json there, and Ansible ignores host_vars/<alias>.yaml
+# when host_vars/<alias>/ also exists.
 all:
   vars:
     ansible_user: replace-with-admin-user
@@ -13,5 +15,10 @@ all:
           ansible_host: server-1.tailnet.private.example
     # Hosts that run Docker Compose stacks.
     compose_hosts:
+      hosts:
+        server-1:
+    # Ubuntu hosts in the private K3s cluster. Their settings live in the
+    # site flake (ubuntuHosts.<alias>); `just k3s-vars <alias>` exports them.
+    k3s_nodes:
       hosts:
         server-1:

@@ -84,6 +84,9 @@ still work. Local rehearsal results and remaining fleet checks are recorded in
 
 ## Step 2: private-cluster pilot in a separate MR
 
+In progress: private-home, with Speakable as the pilot. Its setup steps are in
+the untracked `local/private-home.md`.
+
 Create the independent private root and credentials on the selected always-on
 home server. Start with one simple, non-sensitive service; choose the workload
 in that MR. Keep personal data in existing deployments until the private pilot

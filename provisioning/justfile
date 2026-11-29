@@ -43,6 +43,31 @@ check host:
 apply host:
     cd {{ justfile_directory() }}/ansible && ansible-playbook -i {{ inventory }} site.yaml --limit {{ host }} --diff --ask-become-pass
 
+# Export an Ubuntu host's K3s settings (package, role, config.yaml) from the
+# site flake's ubuntuHosts.<alias>, for the k3s role. Rerun after changing
+# them or updating nixpkgs, then `just check` and `just apply`.
+k3s-vars host:
+    mkdir -p {{ repo }}/local/ansible/host_vars/{{ host }}
+    nix eval --json {{ nix_flags }} "{{ repo }}#ubuntuHosts.{{ host }}.k3s.ansibleVars" > {{ repo }}/local/ansible/host_vars/{{ host }}/k3s.json.tmp
+    mv {{ repo }}/local/ansible/host_vars/{{ host }}/k3s.json.tmp {{ repo }}/local/ansible/host_vars/{{ host }}/k3s.json
+    @echo "Wrote local/ansible/host_vars/{{ host }}/k3s.json"
+
+# Copy a K3s server's admin kubeconfig and join token into
+# local/secrets/<alias>/, with the API address set to api_host (for example
+# its Tailscale name). Prompts for sudo on the server.
+k3s-credentials alias target api_host:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="{{ secrets }}/{{ alias }}"
+    mkdir -p "$out" && chmod 700 "$out"
+    tmp="/tmp/k3s-credentials-$$"
+    ssh -t "{{ target }}" "sudo install -d -m 700 -o \$(id -u) $tmp && sudo install -m 600 -o \$(id -u) /etc/rancher/k3s/k3s.yaml $tmp/kubeconfig && sudo install -m 600 -o \$(id -u) /var/lib/rancher/k3s/server/token $tmp/token"
+    scp -q "{{ target }}:$tmp/kubeconfig" "{{ target }}:$tmp/token" "$out/"
+    ssh "{{ target }}" rm -rf "$tmp"
+    sed -i "s#server: https://127.0.0.1:6443#server: https://{{ api_host }}:6443#" "$out/kubeconfig"
+    chmod 600 "$out/kubeconfig" "$out/token"
+    echo "Saved $out/kubeconfig and $out/token. Use: export KUBECONFIG=$out/kubeconfig"
+
 # Offline checks: playbook syntax, ansible-lint and shellcheck.
 lint:
     cd {{ justfile_directory() }}/ansible && ansible-playbook -i inventory.example.yaml --syntax-check site.yaml

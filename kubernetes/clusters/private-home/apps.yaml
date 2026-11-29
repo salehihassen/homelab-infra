@@ -1,0 +1,20 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: speakable
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/speakable
+  sourceRef: {kind: GitRepository, name: flux-system}
+  # The image's registry path names the owner, so it comes from the
+  # cluster-settings Secret; the digest stays here for review.
+  images:
+    - name: speakable
+      newName: ${CONTAINER_REGISTRY}/speakable
+  prune: false
+  wait: true
+  # Create Speakable's config and key first (untracked local/private-home.md).
+  suspend: false

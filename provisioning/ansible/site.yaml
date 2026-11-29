@@ -14,3 +14,18 @@
   become: true
   roles:
     - docker
+
+# Nix fetches pinned packages for roles below (k3s).
+- name: Nix hosts
+  hosts: nix_hosts:k3s_nodes
+  become: true
+  roles:
+    - nix
+
+# K3s from the site flake's homelab.k3s settings; run `just k3s-vars <alias>`
+# first. The same settings drive services.k3s on NixOS nodes.
+- name: K3s nodes
+  hosts: k3s_nodes
+  become: true
+  roles:
+    - k3s
