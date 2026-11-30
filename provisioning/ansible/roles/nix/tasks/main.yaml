@@ -6,12 +6,16 @@
   ansible.builtin.apt:
     name: nix-setup-systemd
     state: present
+  register: nix_package
 
+# A first dry run doesn't install the package, so its group and unit are
+# missing until a real run.
 - name: Let the admin user query and build through the daemon
   ansible.builtin.user:
     name: "{{ admin_user }}"
     groups: [nix-users]
     append: true
+  when: not (ansible_check_mode and nix_package is changed)
 
 # The package starts the daemon itself; its socket unit then refuses to
 # start, so manage the service.
@@ -20,4 +24,5 @@
     name: nix-daemon.service
     enabled: true
     state: started
+  when: not (ansible_check_mode and nix_package is changed)
   tags: [service]
