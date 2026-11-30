@@ -3,9 +3,11 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-# Pods keep running while K3s restarts (KillMode=process).
+# Pods keep running while K3s restarts (KillMode=process). A dry run may not
+# have the unit yet, and wouldn't restart it anyway.
 - name: Restart K3s
   ansible.builtin.systemd_service:
     name: k3s
     state: restarted
+  when: not ansible_check_mode
   tags: [service]
