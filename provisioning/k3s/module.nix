@@ -98,10 +98,12 @@ in
       cluster-cidr = lib.mkDefault "10.42.0.0/16";
       service-cidr = lib.mkDefault "10.43.0.0/16";
       cluster-dns = lib.mkDefault "10.43.0.10";
-      # Host Caddy keeps 80/443; Services stay ClusterIP.
+      # Host Caddy keeps 80/443; Services stay ClusterIP. nixpkgs' K3s embeds
+      # only Traefik's charts, so the Gateway API CRD chart can't install.
       disable = lib.mkDefault [
         "traefik"
         "servicelb"
+        "gateway-api-crd"
       ];
       flannel-backend = lib.mkDefault "vxlan";
       secrets-encryption = lib.mkDefault true;
