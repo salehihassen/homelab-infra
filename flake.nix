@@ -103,10 +103,20 @@
             pkgs.clevis
             pkgs.jose
             pkgs.xkcdpass
-            # Private-home cluster administration (untracked local/private-home.md).
+            # Cluster administration (untracked local/private-home.md).
             pkgs.kubectl
             pkgs.fluxcd
           ];
+          # Every kubeconfig saved by `just k3s-credentials`, merged; each
+          # cluster is its own context (`kubectl --context public-edge ...`).
+          shellHook = ''
+            root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+            if [ -d "$root/local/secrets" ]; then
+              kubeconfigs=$(find "$root/local/secrets" -mindepth 2 -maxdepth 2 -name kubeconfig -type f | LC_ALL=C sort | paste -sd:)
+              if [ -n "$kubeconfigs" ]; then export KUBECONFIG="$kubeconfigs"; fi
+            fi
+            unset root kubeconfigs
+          '';
         };
         # Local UEFI + TPM2 VMs and a throwaway Tang server
         # (provisioning/vm-test/).
