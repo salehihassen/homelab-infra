@@ -55,7 +55,7 @@ k3s-vars host:
 # Copy a K3s server's admin kubeconfig and join token into
 # local/secrets/<alias>/, with the API address set to api_host (for example
 # its Tailscale name). Prompts for sudo on the server.
-k3s-credentials alias target api_host:
+k3s-credentials alias target api_host cluster=alias:
     #!/usr/bin/env bash
     set -euo pipefail
     out="{{ secrets }}/{{ alias }}"
@@ -64,9 +64,12 @@ k3s-credentials alias target api_host:
     ssh -t "{{ target }}" "sudo install -d -m 700 -o \$(id -u) $tmp && sudo install -m 600 -o \$(id -u) /etc/rancher/k3s/k3s.yaml $tmp/kubeconfig && sudo install -m 600 -o \$(id -u) /var/lib/rancher/k3s/server/token $tmp/token"
     scp -q "{{ target }}:$tmp/kubeconfig" "{{ target }}:$tmp/token" "$out/"
     ssh "{{ target }}" rm -rf "$tmp"
-    sed -i "s#server: https://127.0.0.1:6443#server: https://{{ api_host }}:6443#" "$out/kubeconfig"
+    # K3s names its cluster, user and context "default"; name them after the
+    # cluster so the dev shell can merge every kubeconfig without clashes.
+    sed -i -E -e "s#server: https://127.0.0.1:6443#server: https://{{ api_host }}:6443#" \
+        -e "s#^(\s*-? ?(name|cluster|user|current-context): )default\$#\1{{ cluster }}#" "$out/kubeconfig"
     chmod 600 "$out/kubeconfig" "$out/token"
-    echo "Saved $out/kubeconfig and $out/token. Use: export KUBECONFIG=$out/kubeconfig"
+    echo "Saved $out/kubeconfig (context {{ cluster }}) and $out/token. Run direnv reload."
 
 # Offline checks: playbook syntax, ansible-lint and shellcheck.
 lint:

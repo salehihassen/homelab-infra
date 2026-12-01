@@ -49,10 +49,14 @@ a file generated at enrollment time.
 
 ## Tooling
 
-Everything runs from the flake's `provisioning` shell. It pins ansible-core,
-the community collections, ansible-lint, just and shellcheck through
-`flake.lock`, so nothing is downloaded from Ansible Galaxy. ansible-core and the
-community collections are GPLv3; no Red Hat subscription is involved.
+Everything runs from the flake's `provisioning` shell, which direnv loads in
+the repository (`.envrc`). It pins ansible-core, the community collections,
+ansible-lint, just, shellcheck, kubectl and flux through `flake.lock`, so
+nothing is downloaded from Ansible Galaxy. ansible-core and the community
+collections are GPLv3; no Red Hat subscription is involved.
+
+The shell sets `KUBECONFIG` to every `local/secrets/<alias>/kubeconfig`, so
+each cluster is a context named after it: `kubectl --context private-home ...`.
 
 ```bash
 nix develop .#provisioning
@@ -137,8 +141,9 @@ site flake, under `hosts.<alias>.module` for NixOS nodes and
   for Ansible, then `check` and `apply` as usual. The host's Nix daemon
   downloads that exact path from cache.nixos.org; nothing is built there.
   Docker and Compose stacks keep running beside it.
-- `just k3s-credentials <alias> <target> <api-host>` copies a server's
-  kubeconfig and join token to `local/secrets/<alias>/`.
+- `just k3s-credentials <alias> <target> <api-host> [cluster]` copies a
+  server's kubeconfig and join token to `local/secrets/<alias>/`, naming its
+  context after the cluster (default: the alias).
 
 The cluster itself and its first app: setup steps are in the untracked
 `local/private-home.md`.
