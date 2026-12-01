@@ -71,5 +71,5 @@ requiring it, or requires a stack it does not use. Current graph:
 | postgres, ai-gateway, caddy, komodo, home-automation, protonmail-bridge, countdown, metube, job-sentinel, media-extract | - |
 | quotes, langfuse | postgres |
 | observability | langfuse |
-| jobsmith, condenseit, speakable | ai-gateway |
+| jobsmith, condenseit | ai-gateway |
 | email-assist | postgres, ai-gateway, protonmail-bridge |
