@@ -57,6 +57,8 @@ collections are GPLv3; no Red Hat subscription is involved.
 
 The shell sets `KUBECONFIG` to every `local/secrets/<alias>/kubeconfig`, so
 each cluster is a context named after it: `kubectl --context private-home ...`.
+Pass `--context` rather than `kubectl config use-context`, which would write
+the choice into the first kubeconfig and break it on its own.
 
 ```bash
 nix develop .#provisioning

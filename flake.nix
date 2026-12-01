@@ -111,8 +111,10 @@
           # cluster is its own context (`kubectl --context public-edge ...`).
           shellHook = ''
             root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-            kubeconfigs=$(find "$root/local/secrets" -name kubeconfig -type f 2>/dev/null | sort | paste -sd:)
-            if [ -n "$kubeconfigs" ]; then export KUBECONFIG=$kubeconfigs; fi
+            if [ -d "$root/local/secrets" ]; then
+              kubeconfigs=$(find "$root/local/secrets" -mindepth 2 -maxdepth 2 -name kubeconfig -type f | LC_ALL=C sort | paste -sd:)
+              if [ -n "$kubeconfigs" ]; then export KUBECONFIG="$kubeconfigs"; fi
+            fi
             unset root kubeconfigs
           '';
         };
