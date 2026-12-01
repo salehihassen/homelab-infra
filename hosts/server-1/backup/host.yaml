@@ -9,6 +9,8 @@ paths:
   - /opt/README.md
   - /opt/backup
   - /opt/mongodb_atlas/mongodb.env
+  # Speakable's route, config and client key; the app runs on K3s.
+  - /opt/speakable
   # Backup tooling, its settings and credentials.
   - /usr/local/sbin/infra-backup
   - /usr/local/sbin/infra-backup-maintenance

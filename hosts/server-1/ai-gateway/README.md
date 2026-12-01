@@ -7,9 +7,11 @@ does not serve the policy proxy.
 - **Provides:** internal network `cpa_policy_model` (`opt_cpa_policy_model`,
   no internet egress) and service `ai-policy-proxy`. Apps join the network and
   call `http://ai-policy-proxy:18443/v1` with their own client key.
-- **Consumers:** jobsmith, career-ops, condenseit, speakable, email-assist. Caddy routes to
+- **Consumers:** jobsmith, career-ops, condenseit, email-assist. Caddy routes to
   the gateway but has no startup dependency on it. Jobsmith demos also join
-  `opt_cpa_policy_model` by name, so keep the name stable.
+  `opt_cpa_policy_model` by name, so keep the name stable. Speakable, on the
+  private-home K3s cluster, can't join the network; it calls
+  `https://$POLICY_PROXY_DOMAIN/v1` through Caddy on the tailnet instead.
 - **Networks:** fixed subnets and addresses come from `CPA_*` and
   `AI_POLICY_PROXY_IP` in this stack's `.env` and `routing.env`; Caddy reaches
   CPAMP and the policy proxy at those addresses. The routing upstream values

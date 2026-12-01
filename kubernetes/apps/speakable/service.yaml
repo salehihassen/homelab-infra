@@ -1,5 +1,5 @@
 # Host Caddy reaches this fixed ClusterIP from the host's network namespace
-# (SPEAK_UPSTREAM in speakable/routing.env).
+# (hosts/server-1/speakable/site.caddy).
 apiVersion: v1
 kind: Service
 metadata:

@@ -70,10 +70,6 @@ include:
     env_file:
       - condenseit/${STACK_ENV_FILE:-.env}
       - condenseit/${STACK_ROUTING_ENV_FILE:-routing.env}
-  - path: speakable/compose.yaml
-    env_file:
-      - speakable/${STACK_ENV_FILE:-.env}
-      - speakable/${STACK_ROUTING_ENV_FILE:-routing.env}
   - path: email-assist/compose.yaml
     env_file:
       - email-assist/${STACK_ENV_FILE:-.env}

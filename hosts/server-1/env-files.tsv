@@ -22,7 +22,6 @@ countdown/.env	/opt/countdown/compose.env
 job-sentinel/.env	/opt/job-sentinel/compose.env
 jobsmith/.env	/opt/jobsmith/compose.env
 metube/.env	/opt/metube/compose.env
-speakable/.env	/opt/speakable/compose.env
 ai-gateway/.env	/opt/cpa/compose.env
 langfuse/.env	/opt/langfuse/compose.env
 observability/routing.env	/opt/observability/routing.env
