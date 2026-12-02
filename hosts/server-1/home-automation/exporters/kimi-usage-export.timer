@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Kimi.ai subscription quota percentages for Home Assistant
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=10min
+Persistent=true
+Unit=kimi-usage-export.service
+
+[Install]
+WantedBy=timers.target
