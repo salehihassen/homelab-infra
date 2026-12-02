@@ -8,6 +8,9 @@
 # reboot keeps TPM bindings. The disk shows up as /dev/disk/by-id/virtio-vmnode0.
 # SSH: 127.0.0.1:2201 -> 22 (system), 127.0.0.1:2202 -> 2222 (initrd).
 # Serial console log: STATE_DIR/serial.log. Stop with: kill "$(cat STATE_DIR/qemu.pid)"
+# VM_LAN adds a second NIC on a private VM-to-VM link, for multi-node K3s
+# tests: QEMU socket netdev options such as "connect=127.0.0.1:7710", with the
+# other VM started with "listen=127.0.0.1:7710" (MAC 52:54:00:00:77:11).
 set -euo pipefail
 
 state="${1:?usage: run-vm.sh STATE_DIR [ISO]}"
@@ -30,6 +33,8 @@ fi
 
 cdrom=()
 [[ -z "$iso" ]] || cdrom=(-drive "file=$iso,media=cdrom,readonly=on" -boot once=d)
+lan=()
+[[ -z "${VM_LAN:-}" ]] || lan=(-netdev "socket,id=lan0,$VM_LAN" -device "virtio-net-pci,netdev=lan0,mac=52:54:00:00:77:11")
 
 qemu-system-x86_64 \
   -enable-kvm -machine q35 -cpu host -smp 4 -m 4096 \
@@ -41,7 +46,7 @@ qemu-system-x86_64 \
   -device virtio-blk-pci,drive=disk0,serial=vmnode0 \
   -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:2201-:22,hostfwd=tcp:127.0.0.1:2202-:2222" \
   -device virtio-net-pci,netdev=net0 \
-  "${cdrom[@]}" \
+  "${lan[@]}" "${cdrom[@]}" \
   -display none -serial "file:$state/serial.log" \
   -daemonize -pidfile "$state/qemu.pid"
 echo "VM started; serial log: $state/serial.log"

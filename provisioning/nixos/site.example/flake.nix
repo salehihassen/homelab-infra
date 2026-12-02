@@ -26,6 +26,14 @@
         };
         # Generated during install by `just install`; keep it beside this file.
         # hardware.facter.reportPath = ./example-node.facter.json;
+        # Join the cluster as another etcd server; needs a fixed LAN address
+        # (a DHCP reservation) and local/secrets/<alias>/k3s-token.
+        homelab.k3s = {
+          enable = true;
+          nodeIp = "192.0.2.11";
+          serverAddr = "https://192.0.2.10:6443";
+          tlsSan = [ "example-node.tailnet.example" ];
+        };
       };
     };
 
@@ -38,6 +46,9 @@
           enable = true;
           nodeIp = "192.0.2.10";
           tlsSan = [ "example-ubuntu-server.tailnet.example" ];
+          # Embedded etcd, so other servers can join. On a running SQLite
+          # server this migrates its data in place.
+          clusterInit = true;
           # A host that also runs Compose: reserve its share of memory, since
           # the scheduler can't see Docker's containers.
           settings.kubelet-arg = [

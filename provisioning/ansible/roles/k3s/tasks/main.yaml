@@ -8,6 +8,14 @@
     fail_msg: Run `just k3s-vars {{ inventory_hostname }}` first.
     quiet: true
 
+# Joining Ubuntu nodes need their token delivered, which this role doesn't do
+# yet; NixOS nodes get it from `just install` or `just k3s-token`.
+- name: Refuse to join an existing cluster
+  ansible.builtin.assert:
+    that: "'token-file' not in k3s_config"
+    fail_msg: This role only runs a cluster's first server; join Ubuntu nodes by hand for now.
+    quiet: true
+
 - name: Read the installed K3s package
   ansible.builtin.stat:
     path: "{{ k3s_profile }}"

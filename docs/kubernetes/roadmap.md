@@ -84,8 +84,9 @@ still work. Local rehearsal results and remaining fleet checks are recorded in
 
 ## Step 2: private-cluster pilot in a separate MR
 
-In progress: private-home, with Speakable as the pilot. Its setup steps are in
-the untracked `local/private-home.md`.
+In progress: private-home, with Speakable as the pilot, on one server; two
+NixOS servers join it next, over embedded etcd. Its setup steps are in the
+untracked `local/private-home.md`.
 
 Create the independent private root and credentials on the selected always-on
 home server. Start with one simple, non-sensitive service; choose the workload

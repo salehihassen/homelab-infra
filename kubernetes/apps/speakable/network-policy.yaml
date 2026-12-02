@@ -6,8 +6,27 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# K3s's policy controller always admits traffic from the Pod's own node, which
-# is how host Caddy reaches Speakable. Nothing else may connect.
+# Host Caddy on server-1 is the ingress, through the Service's ClusterIP.
+# K3s's policy controller admits the Pod's own node by itself. On any other
+# node the connection arrives from server-1's Flannel address, the first
+# address of its Pod range (`kubectl get node <server-1> -o
+# jsonpath='{.spec.podCIDR}'`). Pod traffic never uses that address, so
+# nothing else may connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: host-caddy-to-speakable
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: speakable
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 10.42.0.0/32}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -22,7 +22,7 @@ kubernetes:
     backup: operator must add native DB + matching files to Restic and prove restore
     future_nodes: offsite VPS agents, including ARM64; no capacity provisioned
   private-home:
-    status: live; one server on SQLite
+    status: live; one server on SQLite, then embedded etcd as NixOS servers join
     initial_server: server-1
     flux_path: kubernetes/clusters/private-home
     apps:
@@ -47,6 +47,12 @@ hosts:
   server-3:
     role: NAS (Immich, Jellyfin, Kiwix)
     status: not yet managed from this repo
+  server-4:
+    role: home mini PC (NixOS); private-home K3s server
+    status: planned
+  server-5:
+    role: home mini PC (NixOS); private-home K3s server
+    status: planned
 
 stacks:
   server-1:
