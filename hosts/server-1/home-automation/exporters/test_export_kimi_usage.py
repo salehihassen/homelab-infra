@@ -1,5 +1,6 @@
 """Exercise the Kimi.ai usage exporter against mocked HTTP responses and a real state directory."""
 
+import http.client
 import importlib.util
 import io
 import json
@@ -219,11 +220,29 @@ class KimiExporterTests(unittest.TestCase):
         self.http.assert_not_called()
         self.assertEqual(self.read_state()["status"], "fetch_failed")
 
-        self.clock.return_value = NOW + 3600
-        self.write_cpa_credentials(base_url="https://evil.example/coding")
+        for bad_url in (
+            "https://evil.example/coding",
+            "https://api.kimi.ai:8443/coding",
+            "https://api.kimi.ai/other",
+        ):
+            self.clock.return_value += 14400
+            self.write_cpa_credentials(base_url=bad_url)
+            exporter.main()
+            self.http.assert_not_called()
+            self.assertEqual(self.read_state()["status"], "fetch_failed")
+
+    def test_requires_state_file_env_var(self):
+        with patch.dict(os.environ, {"KIMI_USAGE_STATE_FILE": ""}):
+            with self.assertRaises(ValueError):
+                exporter.main()
+
+    def test_http_exception_records_transient_failure(self):
+        self.http.side_effect = http.client.IncompleteRead(b"partial")
         exporter.main()
-        self.http.assert_not_called()
-        self.assertEqual(self.read_state()["status"], "fetch_failed")
+        state = self.read_state()
+        self.assertEqual(state["status"], "fetch_failed")
+        self.assertEqual(state["transient_failures"], 1)
+        self.assertEqual(self.output.read_bytes(), self.original_output)
 
 
 if __name__ == "__main__":

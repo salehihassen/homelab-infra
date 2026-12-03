@@ -3,6 +3,7 @@
 
 import fcntl
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -161,6 +162,7 @@ def build_usage_url(base_url):
     if (
         parsed.scheme != "https"
         or parsed.hostname not in ALLOWED_HOSTS
+        or parsed.port is not None
         or parsed.username is not None
         or parsed.password is not None
         or parsed.query
@@ -170,7 +172,9 @@ def build_usage_url(base_url):
     path = parsed.path.rstrip("/")
     if not path:
         path = "/coding"
-    return f"https://{parsed.netloc}{path}/v1/usages"
+    elif path != "/coding":
+        raise ValueError("Invalid Kimi base_url path")
+    return f"https://{parsed.hostname}{path}/v1/usages"
 
 
 def read_credentials(path):
@@ -374,6 +378,7 @@ def export_locked(output, credentials_file, state_file):
         KeyError,
         ValueError,
         TypeError,
+        http.client.HTTPException,
         urllib.error.URLError,
     ) as exc:
         record_failure(state_file, state, exc)
@@ -386,11 +391,7 @@ def export_locked(output, credentials_file, state_file):
 def main():
     output = required_path("KIMI_USAGE_OUTPUT")
     credentials_file = required_path("KIMI_USAGE_CREDENTIALS_FILE")
-    state_file = (
-        required_path("KIMI_USAGE_STATE_FILE")
-        if os.environ.get("KIMI_USAGE_STATE_FILE")
-        else credentials_file.with_name(".kimi-usage-export-state.json")
-    )
+    state_file = required_path("KIMI_USAGE_STATE_FILE")
     state_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock_file = state_file.with_suffix(state_file.suffix + ".lock")
     descriptor = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
@@ -406,6 +407,14 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, KeyError, ValueError, TypeError, RuntimeError, urllib.error.URLError) as exc:
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+        http.client.HTTPException,
+        urllib.error.URLError,
+    ) as exc:
         print(f"Kimi usage export failed: {exc}", file=sys.stderr)
         sys.exit(1)
