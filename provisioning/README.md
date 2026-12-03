@@ -138,6 +138,11 @@ site flake, under `hosts.<alias>.module` for NixOS nodes and
 `ubuntuHosts.<alias>.module` for Ubuntu hosts.
 
 - NixOS nodes set `homelab.k3s.enable` and get `services.k3s` with `deploy`.
+  A node that joins a cluster sets `serverAddr` and needs the first server's
+  token as `local/secrets/<alias>/k3s-token`: `install` copies it in, and
+  `just k3s-token <alias> <target>` does so on an installed node before the
+  `deploy` that joins it. Servers that join run etcd members; three servers
+  keep a quorum through one failure, two need both up.
 - Ubuntu hosts in the inventory's `k3s_nodes` group get the `nix` and `k3s`
   roles. `just k3s-vars <alias>` exports the package's store path and config
   for Ansible, then `check` and `apply` as usual. The host's Nix daemon
@@ -146,6 +151,11 @@ site flake, under `hosts.<alias>.module` for NixOS nodes and
 - `just k3s-credentials <alias> <target> <api-host> [cluster]` copies a
   server's kubeconfig and join token to `local/secrets/<alias>/`, naming its
   context after the cluster (default: the alias).
+- `clusterInit` turns the first server's SQLite into embedded etcd, in place
+  and keeping its data, so other servers can join.
+- Every node carries `homelab.example/cluster=private-home`, plus its
+  `nodeLabels`.
+- `vm-test/run-vm.sh` with `VM_LAN` adds a VM-to-VM link for multi-node tests.
 
 The cluster itself and its first app: setup steps are in the untracked
 `local/private-home.md`.

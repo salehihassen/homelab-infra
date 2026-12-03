@@ -38,8 +38,9 @@ in
       type = lib.types.bool;
       default = false;
       description = ''
-        Start embedded etcd on this server. Leave it off for the single
-        SQLite server; turning it on later migrates SQLite to etcd.
+        Start embedded etcd on the first server. Leave it off for a single
+        SQLite server; turning it on later migrates SQLite to etcd in place.
+        Servers that join with serverAddr run etcd without it.
       '';
     };
 
@@ -52,16 +53,25 @@ in
 
     tokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = null;
+      default = if cfg.serverAddr != null then "/var/lib/homelab-k3s/token" else null;
+      defaultText = lib.literalExpression ''if serverAddr != null then "/var/lib/homelab-k3s/token" else null'';
       description = ''
         File on the node holding the cluster token, for joining nodes. The
         first server generates its own under /var/lib/rancher/k3s/server/token.
+        `just install` copies local/secrets/<alias>/k3s-token here.
       '';
     };
 
     nodeIp = lib.mkOption {
       type = lib.types.str;
       description = "LAN address the node uses for cluster traffic.";
+    };
+
+    nodeLabels = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "homelab.example/nas=true" ];
+      description = "Labels for this node on top of the cluster label, as key=value.";
     };
 
     tlsSan = lib.mkOption {
@@ -74,6 +84,14 @@ in
       type = settingsFormat.type;
       default = { };
       description = "Extra config.yaml settings, merged over the defaults below.";
+    };
+
+    etcd = lib.mkOption {
+      type = lib.types.bool;
+      readOnly = true;
+      default = cfg.role == "server" && (cfg.clusterInit || cfg.serverAddr != null);
+      defaultText = lib.literalExpression ''role == "server" && (clusterInit || serverAddr != null)'';
+      description = "Whether this node runs an etcd member.";
     };
 
     configFile = lib.mkOption {
@@ -106,6 +124,8 @@ in
         "gateway-api-crd"
       ];
       flannel-backend = lib.mkDefault "vxlan";
+      # Workloads pin themselves to this cluster's nodes with it.
+      node-label = lib.mkDefault ([ "homelab.example/cluster=private-home" ] ++ cfg.nodeLabels);
       secrets-encryption = lib.mkDefault true;
       write-kubeconfig-mode = lib.mkDefault "0600";
     }
@@ -136,6 +156,18 @@ in
       {
         assertion = !(cfg.settings.disable-network-policy or false);
         message = "homelab.k3s: keep NetworkPolicy enforcement.";
+      }
+      {
+        assertion = cfg.role == "server" || cfg.serverAddr != null;
+        message = "homelab.k3s: an agent needs serverAddr.";
+      }
+      {
+        assertion = cfg.serverAddr == null || cfg.tokenFile != null;
+        message = "homelab.k3s: a joining node needs tokenFile.";
+      }
+      {
+        assertion = !(cfg.clusterInit && cfg.serverAddr != null);
+        message = "homelab.k3s: clusterInit is for the first server only; joining servers run etcd anyway.";
       }
     ];
   };

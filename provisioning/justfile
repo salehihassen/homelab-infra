@@ -71,6 +71,19 @@ k3s-credentials alias target api_host cluster=alias:
     chmod 600 "$out/kubeconfig" "$out/token"
     echo "Saved $out/kubeconfig (context {{ cluster }}) and $out/token. Run direnv reload."
 
+# Copy local/secrets/<alias>/k3s-token to an installed node's
+# homelab.k3s.tokenFile, before the `deploy` that makes it join a cluster
+# (`install` does this itself). `target` is the admin user's SSH destination.
+[doc("Copy the cluster join token to an installed NixOS node")]
+k3s-token alias target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    read -ra o <<<"${NODE_SSH_OPTS:-}"
+    token_file="$(nix eval {{ nix_flags }} --raw "{{ repo }}#nixosConfigurations.{{ alias }}.config.homelab.k3s.tokenFile" --apply 'f: if f == null then "" else f')"
+    [[ -n "$token_file" ]] || { echo "{{ alias }} joins no cluster (homelab.k3s.serverAddr is unset)" >&2; exit 1; }
+    ssh "${o[@]}" "{{ target }}" "sudo install -D -m 0600 /dev/stdin $token_file" <"{{ secrets }}/{{ alias }}/k3s-token"
+    echo "Installed the join token at $token_file on {{ target }}."
+
 # Offline checks: playbook syntax, ansible-lint and shellcheck.
 lint:
     cd {{ justfile_directory() }}/ansible && ansible-playbook -i inventory.example.yaml --syntax-check site.yaml
@@ -106,7 +119,9 @@ secrets alias:
     echo "Tailscale auth key as $dir/tailscale-auth.key (no trailing newline needed)."
 
 # Install NixOS on a machine booted from the NixOS minimal ISO with root SSH
-# access. ERASES the disk set in the host's storage.disk.
+# access. ERASES the disk set in the host's storage.disk. A node that joins a
+# K3s cluster also needs local/secrets/<alias>/k3s-token (the first server's
+# token, from `just k3s-credentials`).
 [doc("Install NixOS on a node booted from the installer (erases its disk)")]
 install alias target:
     #!/usr/bin/env bash
@@ -118,6 +133,11 @@ install alias target:
     for f in install.key recovery-1.txt recovery-2.txt tailscale-auth.key; do
       [[ -s "$dir/$f" ]] || { echo "missing $dir/$f (run: just secrets {{ alias }})" >&2; exit 1; }
     done
+    # A node that joins a cluster gets the token at its homelab.k3s.tokenFile.
+    token_file="$(nix eval {{ nix_flags }} --raw "$attr.homelab.k3s.tokenFile" --apply 'f: if f == null then "" else f')"
+    if [[ -n "$token_file" && ! -s "$dir/k3s-token" ]]; then
+      echo "missing $dir/k3s-token: copy the first server's local/secrets/<server>/token there" >&2; exit 1
+    fi
     report="{{ site }}/{{ alias }}.facter.json"
     if [[ ! -s "$report" ]]; then
       ssh -n "${o[@]}" "root@{{ target }}" 'nix --extra-experimental-features "nix-command flakes" run nixpkgs#nixos-facter' >"$report.tmp"
@@ -136,6 +156,7 @@ install alias target:
     trap 'rm -rf "$stage"' EXIT
     cp -a "$dir/extra-files/." "$stage/"
     install -D -m 0600 "$dir/tailscale-auth.key" "$stage/var/lib/homelab-enroll/tailscale-auth.key"
+    [[ -z "$token_file" ]] || install -D -m 0600 "$dir/k3s-token" "$stage$token_file"
     # Unattended first boot on the LAN: a Tang-only JWE wrapping the install
     # key. `just enroll` replaces it with TPM2-or-Tang and removes that key.
     tang_url="$(nix eval {{ nix_flags }} --raw "$attr.homelab.node.unlock.tang.url")"

@@ -15,14 +15,14 @@ in
       configPath = cfg.configFile;
     };
 
-    # API, kubelet and Flannel VXLAN for the other nodes; etcd only when this
-    # server runs it. Pod traffic itself uses the CNI interfaces.
+    # API, kubelet and Flannel VXLAN for the other nodes; etcd client and peer
+    # ports when this server runs a member. Pod traffic uses the CNI interfaces.
     networking.firewall = {
       allowedTCPPorts = [
         6443
         10250
       ]
-      ++ lib.optionals cfg.clusterInit [
+      ++ lib.optionals cfg.etcd [
         2379
         2380
       ];
@@ -31,6 +31,14 @@ in
         "cni0"
         "flannel.1"
       ];
+    };
+
+    # The node's networkd rule matches every Ethernet-type link, Pod veths
+    # included, and would pull them off the cni0 bridge. Leave K3s's links
+    # to K3s.
+    systemd.network.networks."01-k3s-unmanaged" = lib.mkIf config.networking.useNetworkd {
+      matchConfig.Name = "veth* cni* flannel*";
+      linkConfig.Unmanaged = true;
     };
   };
 }
