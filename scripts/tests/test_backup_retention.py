@@ -47,44 +47,49 @@ class BackupRetention(unittest.TestCase):
             if host is not None:
                 env['INFRA_HOST'] = host
             result = subprocess.run(['bash', str(runner)], env=env, capture_output=True, text=True)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             marker = (scratch / 'state/last-maintenance-success').exists()
             return result, calls, marker
 
-    def test_server_1_protects_every_snapshot_in_thirty_day_window(self):
-        result, calls, marker = self.run_maintenance('server-1')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('--keep-within', calls[0])
-        self.assertEqual(calls[0][calls[0].index('--keep-within') + 1], '30d')
-        self.assertTrue(marker)
-
-    def test_other_hosts_keep_the_existing_policy(self):
-        for host in ('server-2', 'other-host', None):
+    def test_supported_hosts_use_exact_retention_and_check_commands(self):
+        for host, recent in (('server-1', ['--keep-within', '30d']), ('server-2', [])):
             with self.subTest(host=host):
                 result, calls, marker = self.run_maintenance(host)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn('--keep-within', calls[0])
+                self.assertEqual(calls, [
+                    ['forget', '--host', 'fixture-host', '--tag', 'fixture-host',
+                     '--group-by', 'host', *recent, '--keep-daily', '7',
+                     '--keep-weekly', '5', '--keep-monthly', '2', '--prune'],
+                    ['check', '--read-data-subset=10%'],
+                ])
                 self.assertTrue(marker)
 
-    def test_host_scope_older_recovery_points_and_check_are_preserved(self):
-        result, calls, _ = self.run_maintenance('server-1')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        forget = calls[0]
-        self.assertEqual(forget[0], 'forget')
-        for option, value in (('--host', 'fixture-host'), ('--tag', 'fixture-host'),
-                              ('--group-by', 'host'), ('--keep-daily', '7'),
-                              ('--keep-weekly', '5'), ('--keep-monthly', '2')):
-            self.assertEqual(forget[forget.index(option) + 1], value)
-        self.assertIn('--prune', forget)
-        self.assertEqual(calls[1:], [['check', '--read-data-subset=10%']])
+    def test_missing_or_empty_host_never_runs_restic(self):
+        for host in (None, ''):
+            with self.subTest(host=host):
+                result, calls, marker = self.run_maintenance(host)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('INFRA_HOST', result.stderr)
+                self.assertEqual(calls, [])
+                self.assertFalse(marker)
+
+    def test_unknown_host_never_runs_restic(self):
+        for host in ('server_1', 'server-3'):
+            with self.subTest(host=host):
+                result, calls, marker = self.run_maintenance(host)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('INFRA_HOST', result.stderr)
+                self.assertEqual(calls, [])
+                self.assertFalse(marker)
 
     def test_failures_never_write_a_success_marker(self):
-        for failure in ('forget', 'check'):
-            with self.subTest(failure=failure):
-                result, calls, marker = self.run_maintenance('server-1', failure)
-                self.assertEqual(result.returncode, 23)
-                self.assertFalse(marker)
-                self.assertEqual(len(calls), 1 if failure == 'forget' else 2)
+        for host in ('server-1', 'server-2'):
+            for failure in ('forget', 'check'):
+                with self.subTest(host=host, failure=failure):
+                    result, calls, marker = self.run_maintenance(host, failure)
+                    self.assertEqual(result.returncode, 23)
+                    self.assertFalse(marker)
+                    self.assertEqual(len(calls), 1 if failure == 'forget' else 2)
 
 
 if __name__ == '__main__':

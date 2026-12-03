@@ -7,19 +7,21 @@ umask 077
 : "${RCLONE_CONFIG:?Set RCLONE_CONFIG in /etc/infra-backup/backup.env}"
 : "${RESTIC_CACHE_DIR:=/var/cache/infra-backup}"
 : "${BACKUP_HOST:?Set BACKUP_HOST in /etc/infra-backup/backup.env}"
+: "${INFRA_HOST:?Set INFRA_HOST in /etc/infra-backup/backup.env}"
 : "${BACKUP_STATE_DIR:=/var/lib/infra-backup}"
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RCLONE_CONFIG RESTIC_CACHE_DIR
 [[ ${EUID} -eq 0 ]] || { echo "This job must run as root." >&2; exit 1; }
+# Restic combines keep rules with OR; the window is relative to the newest
+# snapshot. Require a supported host before any pruning policy can be selected.
+recent_retention=()
+case "${INFRA_HOST}" in
+  server-1) recent_retention=(--keep-within 30d) ;;
+  server-2) ;;
+  *) echo "Unsupported INFRA_HOST; configure server-1 or server-2." >&2; exit 1 ;;
+esac
 mkdir -p "${BACKUP_STATE_DIR}" "${RESTIC_CACHE_DIR}"
 exec 9>"${BACKUP_STATE_DIR}/backup.lock"
 flock -n 9 || { echo "A backup or maintenance job is running." >&2; exit 1; }
-# Server-1 must retain every recent recovery point, not just daily samples.
-# Restic combines keep rules with OR; the existing older points remain eligible.
-# The window is relative to the newest snapshot, so stale backups keep more.
-recent_retention=()
-if [[ ${INFRA_HOST:-} == server-1 ]]; then
-  recent_retention=(--keep-within 30d)
-fi
 restic forget --host "${BACKUP_HOST}" --tag "${BACKUP_HOST}" --group-by host "${recent_retention[@]}" --keep-daily 7 --keep-weekly 5 --keep-monthly 2 --prune
 restic check --read-data-subset=10%
 date --iso-8601=seconds >"${BACKUP_STATE_DIR}/last-maintenance-success"
