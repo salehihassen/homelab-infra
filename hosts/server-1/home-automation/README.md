@@ -80,6 +80,27 @@ use the same backoff, persisted before the CLI starts. A 401 blocks further
 requests with that token until it changes. Failures keep the last good sample
 and its timestamp; Home Assistant marks it unavailable after 30 minutes.
 
+## Kimi.ai usage exporter
+
+`export-kimi-usage.py` reads the CPA-managed Kimi.ai OAuth credential file and
+queries `GET <base_url>/v1/usages` (defaulting to
+`https://api.kimi.ai/coding/v1/usages`, restricted to `api.kimi.ai` and
+`api.kimi.com`). It writes `five_hour_remaining`, `five_hour_resets_at`,
+`monthly_remaining`, `monthly_resets_at`, optional `monthly_code_remaining` /
+`monthly_code_resets_at`, and `sampled_at` into `kimi_usage.json` (mode `0600`).
+
+Configure `KIMI_USAGE_EXPORTER`, `KIMI_USAGE_CREDENTIALS_FILE`,
+`KIMI_USAGE_OUTPUT`, and `KIMI_USAGE_STATE_FILE` in
+`/opt/homeassistant/secrets/kimi-usage-export.env` (mode `0600`, template in
+`exporters/kimi-usage.env.example`). Keep `KIMI_USAGE_STATE_FILE` in a private
+directory outside CPA's watched auth folder; the exporter requires it. CPA alone
+owns OAuth token renewal; the exporter never uses `refresh_token` or writes to
+the credential file, waits on expired or 401-rejected tokens until CPA rotates
+them, enforces a ten-minute minimum poll interval with exponential backoff up to
+three hours, and preserves the last good sample on failures until Home Assistant
+marks it unavailable. Tests:
+`python3 -m unittest discover -s hosts/server-1/home-automation/exporters -p 'test_export_kimi_usage.py'`.
+
 ## Synthetic usage exporter
 
 `export-synthetic-usage.sh` loads the private API key and runs the weekly-only

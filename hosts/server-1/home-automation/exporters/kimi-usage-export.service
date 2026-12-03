@@ -1,0 +1,10 @@
+[Unit]
+Description=Export CPA-managed Kimi.ai subscription quota for Home Assistant
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/homeassistant/secrets/kimi-usage-export.env
+ExecStart=/usr/bin/python3 ${KIMI_USAGE_EXPORTER}
+UMask=0077
+TimeoutStartSec=60
