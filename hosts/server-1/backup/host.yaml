@@ -17,6 +17,7 @@ paths:
   - /usr/local/sbin/infra-backup-sqlite.py
   - /usr/local/sbin/infra-backup-extra-state.py
   - /usr/local/sbin/infra-backup-declared.py
+  - /usr/local/sbin/infra-backup-preflight.py
   - /etc/infra-backup
   - /etc/restic
   - /etc/rclone

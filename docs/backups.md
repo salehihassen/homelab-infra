@@ -96,7 +96,45 @@ volumes/binds, enables maintenance, stops the writers/controller, exports PG
 with globals/ownership/grants and saves Redis. PG/Redis remain running; live PG
 storage is excluded. All originally running writers are restarted even on failure.
 An existing maintenance state is preserved by aborting before changing it.
-Failed staging is retained for inspection; never blindly delete it and retry.
+
+## Staging safety, space preflight and retries
+
+Staging runs under the exclusive lock at `${BACKUP_STATE_DIR}/backup.lock`, so
+no run can inspect or remove another active run's state.
+
+- **Dedicated bounded mount (server-1):** mount a dedicated logical volume at
+  `/var/lib/infra-backup/staging` and set `BACKUP_STAGING_REQUIRE_MOUNT=1` in
+  `/etc/infra-backup/backup.env`. `backup/infra-backup-preflight.py` checks
+  `ismount` and filesystem device separation before writing anything; if the
+  mount is absent, the job fails closed instead of writing onto `/`.
+- **Peak-space preflight and rechecks:** after building `plan.json`, the
+  preflight estimator sums quiesced copy roots, declared/scanned SQLite
+  databases and WAL/SHM sidecars, PostgreSQL database sizes (shared cluster and
+  extra running Postgres containers), offline/detached archive sources, and
+  deduplicated local Docker image sizes, applies `BACKUP_ESTIMATE_MULTIPLIER`
+  (default `1.25`), and checks free space grouped by underlying filesystem
+  across staging, `RESTIC_CACHE_DIR`, `/tmp`, and `/` (`/` and the container's
+  ephemeral `/tmp` are skipped when `BACKUP_CONTAINER=1` unless `TMPDIR` is
+  explicitly redirected). Runs refuse early with an actionable shortfall error
+  if available space falls below the estimated peak plus documented reserves
+  (`BACKUP_STAGING_RESERVE_MIB`, `BACKUP_ROOT_RESERVE_MIB`,
+  `BACKUP_TEMP_RESERVE_MIB`, `BACKUP_CACHE_RESERVE_MIB`, and
+  `BACKUP_CONCURRENT_WRITER_BUFFER_MIB`). Free headroom is rechecked after
+  database exports (accounting for remaining estimated payload) and before
+  upload, recording `before`/`after_db_sqlite`/`peak`/`after` metrics in
+  `${BACKUP_STATE_DIR}/last-space-metrics.json` and `inventory/space-metrics.json`.
+- **Bounded failed-staging retention and safe retries:** on failure or
+  interruption (`TERM`/`INT`/`HUP`), or when recovering an orphaned staging run
+  from a hard crash under `backup.lock`, the runner archives small diagnostics
+  (`.run-meta.json`, `plan.json`, exclude lists, `inventory/*`, a size tree,
+  and disk usage snapshot, capped at 10 MiB) into
+  `${BACKUP_STATE_DIR}/failed-diagnostics/` (keeping the newest
+  `BACKUP_FAILED_DIAG_KEEP`, default 5) and removes the known bulk staging
+  payload so the next scheduled backup retries cleanly without stale-directory
+  deadlock. Unexpected foreign files in the staging directory still fail closed
+  for operator inspection; `lost+found` on a dedicated ext4 mount is preserved.
+  Set `BACKUP_KEEP_FAILED_STAGING=1` only for ad-hoc debugging when you want to
+  retain a raw failed payload manually.
 
 ## Snapshot layout
 

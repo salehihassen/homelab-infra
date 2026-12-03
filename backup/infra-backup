@@ -37,22 +37,25 @@ exec 9>"${STAGING_PARENT}/backup.lock"
 flock -n 9 || { echo "Another backup is running." >&2; exit 1; }
 
 staging_dir="${STAGING_PARENT}/staging"
-[[ ! -e "${staging_dir}" && ! -L "${staging_dir}" ]] || {
-  echo "Stale staging directory exists; inspect and move it before retrying: ${staging_dir}" >&2
-  exit 1
-}
-mkdir -m 700 "${staging_dir}"
-cleanup() {
-  case "${staging_dir}" in
-    "${STAGING_PARENT}"/staging) rm -rf -- "${staging_dir}" ;;
-    *) echo "Refusing to remove unexpected path: ${staging_dir}" >&2 ;;
-  esac
-}
+stage_prepared=0
+was_interrupted=0
 finished() {
   local result=$?
+  local status="failed"
   if ((result == 0)); then
-    cleanup
-  else
+    status="success"
+  elif ((was_interrupted == 1)); then
+    status="interrupted"
+  fi
+  if ((stage_prepared == 1)); then
+    python3 "${TOOL_DIR}/infra-backup-preflight.py" finalize "${staging_dir}" "${status}" "${result}" || true
+  fi
+  if [[ -n ${BACKUP_OWNER_UID:-} ]]; then
+    for owned in "${BACKUP_STATE_DIR}/last-success" "${BACKUP_STATE_DIR}/last-space-metrics.json" "${BACKUP_STATE_DIR}/failed-diagnostics"; do
+      [[ -e "${owned}" ]] && chown -hR "${BACKUP_OWNER_UID}:${BACKUP_OWNER_GID}" "${owned}" || true
+    done
+  fi
+  if ((result != 0)); then
     echo '{"event":"backup_failed","result":"failed"}'
   fi
   exit "${result}"
@@ -60,6 +63,7 @@ finished() {
 trap finished EXIT
 child_pid=
 interrupted() {
+  was_interrupted=1
   if [[ -n ${child_pid} ]]; then
     kill -TERM "${child_pid}" 2>/dev/null || true
     wait "${child_pid}" || true
@@ -72,14 +76,21 @@ capture() {
   wait "${child_pid}"
   child_pid=
 }
+
+python3 "${TOOL_DIR}/infra-backup-preflight.py" prepare-stage "${staging_dir}"
+stage_prepared=1
 mkdir -p "${staging_dir}/databases" "${staging_dir}/inventory"
 
 echo "Checking backup declarations against the running stacks"
 python3 "${TOOL_DIR}/infra-backup-declared.py" plan "${staging_dir}"
 
+echo "Checking staging and host free-space preflight"
+python3 "${TOOL_DIR}/infra-backup-preflight.py" preflight "${staging_dir}"
+
 echo "Creating consistent database snapshots"
 capture python3 "${TOOL_DIR}/infra-backup-declared.py" dump-postgres "${staging_dir}"
 capture python3 "${TOOL_DIR}/infra-backup-sqlite.py" "${staging_dir}"
+python3 "${TOOL_DIR}/infra-backup-preflight.py" measure "${staging_dir}" after_db_sqlite
 
 echo "Archiving unused state and exporting additional PostgreSQL containers"
 python3 "${TOOL_DIR}/infra-backup-extra-state.py" "${staging_dir}"
@@ -114,8 +125,15 @@ if ((${#missing[@]})); then
   echo "Declared backup paths are missing: ${missing[*]}" >&2
   exit 1
 fi
-exclude_args=(--exclude-file "${staging_dir}/excludes.txt" --exclude-file "${staging_dir}/sqlite-excludes.txt")
+exclude_args=(
+  --exclude-file "${staging_dir}/excludes.txt"
+  --exclude-file "${staging_dir}/sqlite-excludes.txt"
+  --exclude "${staging_dir}/lost+found"
+  --exclude "${staging_dir}/.run-meta.json"
+)
 [[ -r "${LEGACY_EXCLUDE_FILE}" ]] && exclude_args+=(--exclude-file "${LEGACY_EXCLUDE_FILE}")
+
+python3 "${TOOL_DIR}/infra-backup-preflight.py" measure "${staging_dir}" peak
 
 echo "Uploading encrypted, deduplicated Restic snapshot"
 restic backup --host "${BACKUP_HOST}" --tag "${BACKUP_HOST}" --tag automated --exclude-caches \
@@ -123,7 +141,4 @@ restic backup --host "${BACKUP_HOST}" --tag "${BACKUP_HOST}" --tag automated --e
 echo "Verifying repository metadata"
 restic check
 date --iso-8601=seconds >"${BACKUP_STATE_DIR}/last-success"
-if [[ -n ${BACKUP_OWNER_UID:-} ]]; then
-  chown "${BACKUP_OWNER_UID}:${BACKUP_OWNER_GID}" "${BACKUP_STATE_DIR}/last-success"
-fi
 echo '{"event":"backup_complete","result":"success","stack":"all"}'

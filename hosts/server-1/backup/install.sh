@@ -24,7 +24,7 @@ install_file() {  # source target mode
   fi
 }
 
-scripts=(infra-backup infra-backup-maintenance infra-backup-declared.py infra-backup-sqlite.py infra-backup-extra-state.py nextcloud.py)
+scripts=(infra-backup infra-backup-maintenance infra-backup-preflight.py infra-backup-declared.py infra-backup-sqlite.py infra-backup-extra-state.py nextcloud.py)
 for script in "${scripts[@]}"; do
   for target in "/usr/local/sbin/${script}" "/opt/backup/${script}"; do
     install_file "${shared}/${script}" "${target}" 0755 || true
