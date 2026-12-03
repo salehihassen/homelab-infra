@@ -79,6 +79,7 @@ fi
 install -d -m 0755 /var/lib/infra-storage-metrics
 if "${journald_changed}"; then
   systemctl restart systemd-journald
+  journalctl --rotate || true
   journalctl --vacuum-size=1G || true
 fi
 if "${docker_changed}"; then

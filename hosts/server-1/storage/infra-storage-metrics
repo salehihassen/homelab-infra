@@ -35,7 +35,7 @@ def parse_docker_size(text: str) -> int:
     return int(float(match.group(1)) * UNITS.get(match.group(2).lower(), 1))
 
 
-def dir_bytes_on_dev(path: Path, target_dev: int | None = None, max_files: int = 250000) -> int:
+def dir_bytes_on_dev(path: Path, target_dev: int | None = None, timeout: int = 45) -> int:
     if not path.exists() or path.is_symlink():
         return 0
     try:
@@ -46,32 +46,22 @@ def dir_bytes_on_dev(path: Path, target_dev: int | None = None, max_files: int =
         return 0
     if path.is_file():
         return st.st_blocks * 512
-    root_dev, total, seen, scanned = st.st_dev, 0, set(), 0
-    for base, dirs, files in os.walk(path, followlinks=False):
-        dirs[:] = [d for d in dirs if not Path(base, d).is_symlink() and _dev(Path(base, d)) == root_dev]
-        for f in files:
-            scanned += 1
-            if scanned > max_files:
-                return total
-            p = Path(base, f)
-            if p.is_symlink():
-                continue
-            try:
-                fst = p.lstat()
-                key = (fst.st_dev, fst.st_ino)
-                if fst.st_dev == root_dev and key not in seen:
-                    seen.add(key)
-                    total += fst.st_blocks * 512
-            except OSError:
-                pass
-    return total
-
-
-def _dev(p: Path) -> int | None:
+    # Use native du -sx -B1: exact physical block accounting on a single filesystem
+    # (-x never crosses mounts), deduplicates hardlinks, and avoids arbitrary file caps.
     try:
-        return p.lstat().st_dev
-    except OSError:
-        return None
+        proc = subprocess.run(
+            ["du", "-sx", "-B1", "--", str(path)],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    first = (proc.stdout or "").strip().splitlines()
+    if not first:
+        return 0
+    try:
+        return int(first[0].split()[0])
+    except (ValueError, IndexError):
+        return 0
 
 
 def docker_df_categories() -> dict[str, int]:
