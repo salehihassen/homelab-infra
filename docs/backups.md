@@ -113,12 +113,15 @@ no run can inspect or remove another active run's state.
   extra running Postgres containers), offline/detached archive sources, and
   deduplicated local Docker image sizes, applies `BACKUP_ESTIMATE_MULTIPLIER`
   (default `1.25`), and checks free space grouped by underlying filesystem
-  across staging, `RESTIC_CACHE_DIR`, `/tmp`, and `/`. Runs refuse early with
-  an actionable shortfall error if available space falls below the estimated
-  peak plus documented reserves (`BACKUP_STAGING_RESERVE_MIB`,
-  `BACKUP_ROOT_RESERVE_MIB`, `BACKUP_CACHE_RESERVE_MIB`, and
+  across staging, `RESTIC_CACHE_DIR`, `/tmp`, and `/` (`/` and the container's
+  ephemeral `/tmp` are skipped when `BACKUP_CONTAINER=1` unless `TMPDIR` is
+  explicitly redirected). Runs refuse early with an actionable shortfall error
+  if available space falls below the estimated peak plus documented reserves
+  (`BACKUP_STAGING_RESERVE_MIB`, `BACKUP_ROOT_RESERVE_MIB`,
+  `BACKUP_TEMP_RESERVE_MIB`, `BACKUP_CACHE_RESERVE_MIB`, and
   `BACKUP_CONCURRENT_WRITER_BUFFER_MIB`). Free headroom is rechecked after
-  database exports and before upload, recording before/peak/after metrics in
+  database exports (accounting for remaining estimated payload) and before
+  upload, recording `before`/`after_db_sqlite`/`peak`/`after` metrics in
   `${BACKUP_STATE_DIR}/last-space-metrics.json` and `inventory/space-metrics.json`.
 - **Bounded failed-staging retention and safe retries:** on failure or
   interruption (`TERM`/`INT`/`HUP`), or when recovering an orphaned staging run

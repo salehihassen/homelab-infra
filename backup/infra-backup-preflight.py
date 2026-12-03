@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -43,9 +44,21 @@ def env_num(name: str, default: float, kind=int, min_val: float = 0):
         val = kind(raw)
     except ValueError:
         fail(f"{name} must be a valid {kind.__name__}, got {raw!r}")
+    if isinstance(val, float) and not math.isfinite(val):
+        fail(f"{name} must be a finite {kind.__name__}, got {raw!r}")
     if val < min_val:
         fail(f"{name} must be >= {min_val}, got {raw!r}")
     return val
+
+
+def validate_config() -> None:
+    env_num("BACKUP_ESTIMATE_MULTIPLIER", 1.25, float, 1.0)
+    env_num("BACKUP_STAGING_RESERVE_MIB", 4096, int, 0)
+    env_num("BACKUP_CACHE_RESERVE_MIB", 1024, int, 0)
+    env_num("BACKUP_TEMP_RESERVE_MIB", 1024, int, 0)
+    env_num("BACKUP_ROOT_RESERVE_MIB", 4096, int, 0)
+    env_num("BACKUP_CONCURRENT_WRITER_BUFFER_MIB", 1024, int, 0)
+    env_num("BACKUP_FAILED_DIAG_KEEP", 5, int, 1)
 
 
 def fmt_gib(n: int) -> str:
@@ -56,13 +69,54 @@ def state_dir_for(stage: Path) -> Path:
     return Path(os.environ.get("BACKUP_STATE_DIR") or str(stage.parent))
 
 
+def _unescape_mountinfo(path: str) -> str:
+    return path.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+
+
+def _mountinfo_is_dedicated(stage: Path, mountinfo: Path = Path("/proc/self/mountinfo")) -> bool | None:
+    try:
+        lines = mountinfo.read_text().splitlines()
+    except OSError:
+        return None
+    resolved = str(stage.resolve())
+    parent_resolved = str(stage.resolve().parent)
+    stage_entry: tuple[str, str, str] | None = None
+    parent_entry: tuple[str, str, str] | None = None
+    parent_len = -1
+    for line in lines:
+        head, sep, tail = line.partition(" - ")
+        parts = head.split()
+        tparts = tail.split() if sep else []
+        if len(parts) < 5:
+            continue
+        major_minor, mountpoint = parts[2], _unescape_mountinfo(parts[4])
+        fstype = tparts[0] if len(tparts) >= 1 else ""
+        source = tparts[1] if len(tparts) >= 2 else ""
+        if mountpoint == resolved:
+            stage_entry = (major_minor, fstype, source)
+        if mountpoint == "/" or parent_resolved == mountpoint or parent_resolved.startswith(mountpoint + "/"):
+            if len(mountpoint) > parent_len:
+                parent_len = len(mountpoint)
+                parent_entry = (major_minor, fstype, source)
+    if stage_entry is None or parent_entry is None:
+        return False
+    if stage_entry[0] == parent_entry[0]:
+        return False
+    if stage_entry[1] == "btrfs" and stage_entry[2] and stage_entry[2] == parent_entry[2]:
+        return False
+    return True
+
+
 def is_dedicated_mount(stage: Path) -> bool:
     if stage.is_symlink() or not stage.is_dir():
         return False
     try:
-        return os.path.ismount(stage) and stage.stat().st_dev != stage.parent.stat().st_dev
+        if not (os.path.ismount(stage) and stage.stat().st_dev != stage.parent.stat().st_dev):
+            return False
     except OSError:
         return False
+    mi = _mountinfo_is_dedicated(stage)
+    return True if mi is None else mi
 
 
 def verify_mount(stage: Path) -> bool:
@@ -120,6 +174,9 @@ def stage_tree(stage: Path, limit: int = 500) -> list[str]:
     for child in sorted(stage.iterdir(), key=lambda p: p.name):
         if child.name in IGNORED_ENTRIES:
             continue
+        if len(lines) >= limit:
+            lines.append("... (truncated)")
+            return lines
         if child.is_dir() and not child.is_symlink():
             lines.append(f"dir  {walk_bytes(child):12d}  {child.name}/")
             for sub in sorted(child.rglob("*")):
@@ -136,6 +193,20 @@ def stage_tree(stage: Path, limit: int = 500) -> list[str]:
             sz = child.lstat().st_size if child.exists() else 0
             lines.append(f"file {sz:12d}  {child.name}")
     return lines
+
+
+def _diag_keep_count() -> int:
+    raw = os.environ.get("BACKUP_FAILED_DIAG_KEEP", "").strip()
+    if not raw:
+        return 5
+    try:
+        val = int(raw)
+        if val >= 1:
+            return val
+    except ValueError:
+        pass
+    print(f"backup staging: warning: invalid BACKUP_FAILED_DIAG_KEEP={raw!r}; defaulting to 5", file=sys.stderr, flush=True)
+    return 5
 
 
 def archive_diagnostics(stage: Path, reason: str, run_id: str) -> Path:
@@ -176,11 +247,19 @@ def archive_diagnostics(stage: Path, reason: str, run_id: str) -> Path:
         out.write_text(text)
         os.chmod(out, 0o600)
 
-    keep = max(1, env_num("BACKUP_FAILED_DIAG_KEEP", 5, int, 1))
+    keep = _diag_keep_count()
     bundles = sorted([p for p in diag_root.iterdir() if p.is_dir()], key=lambda p: p.name)
     for old in bundles[:-keep]:
         shutil.rmtree(old, ignore_errors=True)
     return bundle
+
+
+def try_archive_diagnostics(stage: Path, reason: str, run_id: str) -> tuple[Path | None, str | None]:
+    try:
+        return archive_diagnostics(stage, reason, run_id), None
+    except Exception as exc:
+        print(f"backup staging: warning: failed to archive diagnostics ({reason}): {exc}", file=sys.stderr, flush=True)
+        return None, str(exc)
 
 
 def clean_known_entries(stage: Path, remove_empty_dir: bool) -> None:
@@ -200,6 +279,7 @@ def clean_known_entries(stage: Path, remove_empty_dir: bool) -> None:
 
 
 def prepare_stage(stage: Path) -> None:
+    validate_config()
     mounted = verify_mount(stage)
     stage.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(stage, 0o700)
@@ -217,9 +297,12 @@ def prepare_stage(stage: Path) -> None:
                 prior_id = str(json.loads(meta_path.read_text()).get("run_id") or "interrupted")
             except (OSError, ValueError):
                 prior_id = "corrupt-meta"
-        bundle = archive_diagnostics(stage, "recovered", prior_id)
+        bundle, diag_err = try_archive_diagnostics(stage, "recovered", prior_id)
         clean_known_entries(stage, remove_empty_dir=False)
-        print(f"Recovered stale staging ({prior_id}); saved bounded diagnostics to {bundle}", flush=True)
+        if bundle is not None:
+            print(f"Recovered stale staging ({prior_id}); saved bounded diagnostics to {bundle}", flush=True)
+        else:
+            print(f"Recovered stale staging ({prior_id}); cleaned bulk payload (diagnostics skipped: {diag_err})", flush=True)
 
     run_id = uuid.uuid4().hex[:12]
     meta = {"run_id": run_id, "pid": os.getpid(), "started_at": utc_now(),
@@ -292,7 +375,11 @@ def estimate_breakdown(plan: dict) -> dict[str, int | float]:
         out = run_cmd(["docker", "exec", "postgres", "sh", "-ec",
                        'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc '
                        '"SELECT COALESCE(SUM(pg_database_size(datname)), 0) FROM pg_database WHERE NOT datistemplate;"'])
-        pg_bytes += int(out.strip()) if out and out.strip().isdigit() else PG_FALLBACK_BYTES
+        if out and out.strip().isdigit():
+            pg_bytes += int(out.strip())
+        else:
+            print(f"backup preflight: warning: failed to query PostgreSQL size for postgres; using {fmt_gib(PG_FALLBACK_BYTES)} fallback", file=sys.stderr, flush=True)
+            pg_bytes += PG_FALLBACK_BYTES
     for c in running:
         name = c.get("Name", "").lstrip("/")
         labels = c.get("Config", {}).get("Labels") or {}
@@ -303,7 +390,11 @@ def estimate_breakdown(plan: dict) -> dict[str, int | float]:
         out = run_cmd(["docker", "exec", c["Id"], "sh", "-ec",
                        'exec psql -U "${POSTGRES_USER:-postgres}" -Atc '
                        '"SELECT COALESCE(SUM(pg_database_size(datname)), 0) FROM pg_database WHERE NOT datistemplate;"'])
-        pg_bytes += int(out.strip()) if out and out.strip().isdigit() else PG_FALLBACK_BYTES
+        if out and out.strip().isdigit():
+            pg_bytes += int(out.strip())
+        else:
+            print(f"backup preflight: warning: failed to query PostgreSQL size for {name}; using {fmt_gib(PG_FALLBACK_BYTES)} fallback", file=sys.stderr, flush=True)
+            pg_bytes += PG_FALLBACK_BYTES
 
     offline_roots = [Path(p) for p in plan.get("offline", [])]
     if os.environ.get("BACKUP_ARCHIVE_DETACHED", "1") == "1" and os.environ.get("BACKUP_PREFLIGHT_SKIP_DOCKER", "0") != "1":
@@ -362,17 +453,26 @@ def checked_targets(stage: Path) -> list[tuple[str, Path]]:
     probe = cache if cache.exists() else cache.parent
     if probe.exists():
         targets.append(("restic_cache", probe))
-    tmp = Path(os.environ.get("TMPDIR") or "/tmp")
-    if tmp.exists():
-        targets.append(("temp", tmp))
-    if os.environ.get("BACKUP_CONTAINER", "0") != "1":
+    in_container = os.environ.get("BACKUP_CONTAINER", "0") == "1"
+    if not in_container:
+        tmp = Path(os.environ.get("TMPDIR") or "/tmp")
+        if tmp.exists():
+            targets.append(("temp", tmp))
         root = Path(os.environ.get("BACKUP_ROOT_CHECK_PATH") or "/")
         if root.exists():
             targets.append(("root", root))
+    elif os.environ.get("TMPDIR"):
+        tmp = Path(os.environ["TMPDIR"])
+        if tmp.exists() and tmp.resolve() != Path("/tmp"):
+            targets.append(("temp", tmp))
     return targets
 
 
-def evaluate_filesystems(stage: Path, payload_bytes: int) -> tuple[list[dict], list[str]]:
+def evaluate_filesystems(
+    stage: Path,
+    payload_bytes: int,
+    check_staging_reserve: bool = True,
+) -> tuple[list[dict], list[str]]:
     stg_res = env_num("BACKUP_STAGING_RESERVE_MIB", 4096, int, 0) * MIB
     cache_res = env_num("BACKUP_CACHE_RESERVE_MIB", 1024, int, 0) * MIB
     temp_res = env_num("BACKUP_TEMP_RESERVE_MIB", 1024, int, 0) * MIB
@@ -394,12 +494,15 @@ def evaluate_filesystems(stage: Path, payload_bytes: int) -> tuple[list[dict], l
     for grp in by_dev.values():
         roles = set(grp["roles"])
         payload = payload_bytes if "staging" in roles else 0
-        floor = max(
-            stg_res if "staging" in roles else 0,
-            root_res if "root" in roles else 0,
-            temp_res if "temp" in roles else 0,
-        )
-        reserve = floor + (cache_res if "restic_cache" in roles else 0) + conc_buf
+        if not check_staging_reserve and roles == {"staging"}:
+            reserve = 0
+        else:
+            floor = max(
+                stg_res if ("staging" in roles and check_staging_reserve) else 0,
+                root_res if "root" in roles else 0,
+                temp_res if "temp" in roles else 0,
+            )
+            reserve = floor + (cache_res if "restic_cache" in roles else 0) + conc_buf
         required = payload + reserve
         shortfall = max(0, required - grp["free_bytes"])
         rep = {
@@ -490,7 +593,12 @@ def measure(stage: Path, phase: str) -> None:
     save_metrics(stage, metrics)
 
     if phase != "after":
-        _, errors = evaluate_filesystems(stage, payload_bytes=0)
+        if phase == "peak":
+            _, errors = evaluate_filesystems(stage, payload_bytes=0, check_staging_reserve=False)
+        else:
+            est_peak = int((metrics.get("estimate") or {}).get("estimated_peak_bytes", 0))
+            remaining = max(0, est_peak - int(snap["staging_used_bytes"]))
+            _, errors = evaluate_filesystems(stage, payload_bytes=remaining, check_staging_reserve=True)
         if errors:
             for err in errors:
                 print(f"backup headroom FAILED ({phase}): {err}", file=sys.stderr, flush=True)
@@ -527,16 +635,25 @@ def finalize(stage: Path, status: str, exit_code: int) -> None:
         return
 
     if stage.is_dir() and not stage.is_symlink():
-        bundle = archive_diagnostics(stage, status, run_id)
+        bundle, diag_err = try_archive_diagnostics(stage, status, run_id)
         if os.environ.get("BACKUP_KEEP_FAILED_STAGING", "0") == "1":
-            print(f"Saved diagnostics to {bundle}; keeping payload (BACKUP_KEEP_FAILED_STAGING=1)", file=sys.stderr, flush=True)
+            note = f"Saved diagnostics to {bundle}" if bundle else f"Diagnostics failed ({diag_err})"
+            print(f"{note}; keeping payload (BACKUP_KEEP_FAILED_STAGING=1)", file=sys.stderr, flush=True)
         else:
             clean_known_entries(stage, remove_empty_dir=True)
-            print(f"Saved bounded failure diagnostics to {bundle} and cleaned bulk staging payload", file=sys.stderr, flush=True)
+            note = f"Saved bounded failure diagnostics to {bundle}" if bundle else f"Diagnostics failed ({diag_err})"
+            print(f"{note} and cleaned bulk staging payload", file=sys.stderr, flush=True)
         metrics = load_metrics(stage)
-        metrics.update({"status": status, "exit_code": exit_code, "finished_at": utc_now(), "diagnostics_dir": str(bundle)})
+        metrics.update({"status": status, "exit_code": exit_code, "finished_at": utc_now()})
+        if bundle is not None:
+            metrics["diagnostics_dir"] = str(bundle)
+        if diag_err is not None:
+            metrics["diagnostics_error"] = diag_err
         metrics.setdefault("phases", {})["after"] = space_snapshot(stage)
-        save_metrics(stage, metrics)
+        try:
+            save_metrics(stage, metrics)
+        except OSError as exc:
+            print(f"backup staging: warning: failed to update metrics: {exc}", file=sys.stderr, flush=True)
 
 
 def main() -> None:
