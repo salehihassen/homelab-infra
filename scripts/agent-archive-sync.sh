@@ -24,11 +24,29 @@ done
   echo "Usage: $0 --target <user>@<collector> --host-label <name> [--install-timer]" >&2; exit 2; }
 
 archive="/opt/agent-archive/$host_label"
+reserve_gib="${ARCHIVE_SYNC_RESERVE_GIB:-50}"
 declare -A sources=(
   [claude]="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
   [codex]="${CODEX_HOME:-$HOME/.codex}/sessions"
   [pi]="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/sessions"
 )
+
+# Preflight space guard on the destination host before bulk rsync.
+total_kb=0
+for agent in claude codex pi; do
+  source_dir="${sources[$agent]}"
+  [[ -d "$source_dir" ]] || continue
+  kb="$(du -skx "$source_dir" 2>/dev/null | awk '{print $1}')"
+  total_kb=$((total_kb + ${kb:-0}))
+done
+if ((total_kb > 0)); then
+  remote_avail_kb="$(ssh -o BatchMode=yes "$target" "df -Pk /opt/agent-archive 2>/dev/null || df -Pk /" | awk 'NR==2 {print $4}')"
+  need_kb=$((total_kb + reserve_gib * 1024 * 1024))
+  if [[ -n "$remote_avail_kb" ]] && ((remote_avail_kb < need_kb)); then
+    echo "agent-archive-sync: REFUSED — destination $target has $((remote_avail_kb / 1024 / 1024)) GiB free, below source ($((total_kb / 1024)) MiB) + ${reserve_gib} GiB reserve." >&2
+    exit 1
+  fi
+fi
 
 synced=0
 for agent in claude codex pi; do

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Safe, bounded npm/uv cache maintenance. Never blanket-deletes ~/.cache (keeps
+# Playwright/Puppeteer runtimes and installer artifacts intact). Skips cleanly
+# when active package builds are running and records actual root df deltas.
+set -Eeuo pipefail
+
+dry_run=false
+[[ "${1:-}" == "--dry-run" ]] && dry_run=true
+
+npm_budget_mib="${NPM_CACHE_BUDGET_MIB:-2048}"
+uv_budget_mib="${UV_CACHE_BUDGET_MIB:-2048}"
+home_dir="${HOME:?HOME must be set}"
+
+# Refuse cleanup if an active package install/build is in flight.
+if pgrep -x -u "${USER:-$(id -un)}" '(npm|npx|pnpm|yarn|uv|pip|pip3)' >/dev/null 2>&1; then
+  echo "infra-cache-maintain: active package manager process detected; skipping cache maintenance."
+  exit 0
+fi
+
+root_free_kb() { df -Pk / | awk 'NR==2 {print $4}'; }
+dir_mib() {
+  local d="$1"
+  [[ -d "$d" ]] || { echo 0; return; }
+  du -smx "$d" 2>/dev/null | awk '{print $1}'
+}
+
+before_kb="$(root_free_kb)"
+npm_dir="${home_dir}/.npm"
+uv_dir="${home_dir}/.cache/uv"
+npm_before="$(dir_mib "$npm_dir")"
+uv_before="$(dir_mib "$uv_dir")"
+
+echo "infra-cache-maintain: start root_free_mib=$((before_kb / 1024)) npm_mib=${npm_before} uv_mib=${uv_before} (budgets: npm=${npm_budget_mib}MiB uv=${uv_budget_mib}MiB)"
+
+if ((npm_before > npm_budget_mib)) && [[ -d "${npm_dir}/_cacache" ]]; then
+  if "${dry_run}"; then
+    echo "infra-cache-maintain [dry-run]: would prune ${npm_dir}/_cacache entries older than 14 days and verify cache"
+  else
+    find "${npm_dir}/_cacache" -type f -mtime +14 -delete 2>/dev/null || true
+    if command -v npm >/dev/null 2>&1; then
+      npm cache verify >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
+if ((uv_before > uv_budget_mib)) && [[ -d "${uv_dir}" ]]; then
+  uv_bin="$(command -v uv || true)"
+  [[ -z "$uv_bin" && -x "${home_dir}/.local/bin/uv" ]] && uv_bin="${home_dir}/.local/bin/uv"
+  if [[ -n "$uv_bin" ]]; then
+    if "${dry_run}"; then
+      echo "infra-cache-maintain [dry-run]: would run ${uv_bin} cache prune --ci"
+    else
+      "$uv_bin" cache prune --ci || "$uv_bin" cache prune || true
+    fi
+  fi
+fi
+
+after_kb="$(root_free_kb)"
+npm_after="$(dir_mib "$npm_dir")"
+uv_after="$(dir_mib "$uv_dir")"
+delta_mib="$(((after_kb - before_kb) / 1024))"
+echo "infra-cache-maintain: done root_free_mib=$((after_kb / 1024)) delta_mib=${delta_mib} npm_mib=${npm_after} uv_mib=${uv_after}"

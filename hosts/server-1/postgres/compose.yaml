@@ -22,6 +22,10 @@ services:
       - 5432:5432
     volumes:
       - /opt/postgresql/data:/var/lib/postgresql/data
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
 
   # PostgreSQL 18.6 + pgvector 0.8.6. Replaced the EOL 12.3 instance above;
   # The application database was migrated to PostgreSQL 18 on 2026-09-09.

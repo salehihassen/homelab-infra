@@ -98,8 +98,8 @@ install -m 600 hosts/server-1/career-ops/routing.env.example /opt/career-ops/rou
 # Provision the dedicated CPA key as described below before running Compose.
 install -m 600 hosts/server-1/career-ops/codex.config.toml.example /opt/career-ops/home/.codex/config.toml
 bash scripts/env-files.sh link
+bash hosts/server-1/career-ops/build.sh
 cd hosts/server-1
-docker compose build career-ops
 # Run ONCE into an empty workspace. Refuses a nonempty directory.
 docker compose run --rm --no-deps career-ops init
 docker compose up -d --no-deps career-ops
@@ -304,8 +304,8 @@ and reconcile them without discarding changes. Never use `git reset --hard`,
 Confirm a recoverable backup before accepting any data-format migration.
 
 ```bash
+bash hosts/server-1/career-ops/build.sh
 cd hosts/server-1
-docker compose build career-ops
 # Stop only the two writers before changing their code.
 docker compose stop career-ops-worker career-ops
 git -C /opt/career-ops/workspace fetch origin <new-pinned-commit>

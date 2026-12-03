@@ -10,6 +10,12 @@
 x-stack:
   requires: []
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   cli-proxy-api:
     image: eceasy/cli-proxy-api:v8.1.4@sha256:32fb7dfc272bf63daee4dcaaa679095aad431ceed31416f98ea55f3d1d7db77a
@@ -55,6 +61,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     cpus: 2.0
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "kill -0 1 && test -r /CLIProxyAPI/config/config.yaml"]
       interval: 10s
@@ -112,6 +119,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     cpus: 1.5
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18317/health"]
       interval: 10s
@@ -159,6 +167,7 @@ services:
     pids_limit: 64
     mem_limit: 256m
     cpus: 1.0
+    logging: *default-logging
     healthcheck:
       # /healthz alone only checks the local catalog. Also require CPA to serve
       # HTTP, so apps cannot see a healthy proxy with an unavailable backend.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Export host storage-category usage metrics every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+RandomizedDelaySec=30s
+Unit=infra-storage-metrics.service
+
+[Install]
+WantedBy=timers.target

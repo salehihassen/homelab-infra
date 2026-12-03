@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly safe npm and uv cache maintenance
+
+[Timer]
+OnCalendar=Sun *-*-* 04:15:00
+RandomizedDelaySec=30min
+Persistent=true
+Unit=infra-cache-maintain.service
+
+[Install]
+WantedBy=timers.target
