@@ -30,10 +30,12 @@ infra-storage-guard check --target / --estimate-gib 15 --reserve-gib 50
 ## 2. Cache and image budgets
 
 - **Docker BuildKit GC (`hosts/server-1/storage/docker-daemon.json`):**
-  installed to `/etc/docker/daemon.json` with `defaultKeepStorage: 12GB` and a
+  merged into `/etc/docker/daemon.json` with `defaultKeepStorage: 12GB` and a
   10 GB unused-for-168h rule, plus default `json-file` log rotation (`10m` x 3).
-  BuildKit GC is **not** a hard quota during an active build: always keep the
-  copy/build preflight guard ahead of large builds.
+  Docker requires `sudo systemctl restart docker` to activate `builder.gc` and
+  default logging changes (SIGHUP does not hot-reload them). BuildKit GC is
+  **not** a hard quota during an active build: always keep the copy/build
+  preflight guard ahead of large builds.
 - **Image retention:** keep currently deployed images plus one explicit
   rollback image per locally built service. Never run `docker system prune -a --volumes`
   or remove application volumes during routine cleanup.

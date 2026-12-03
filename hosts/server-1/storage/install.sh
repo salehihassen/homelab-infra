@@ -58,7 +58,24 @@ t3_lr="$(sed -e "s|__USER__|${user}|g" -e "s|__GROUP__|${group}|g" logrotate-t3c
 install_text /etc/logrotate.d/t3code-boot-service 0644 "${t3_lr}" || true
 
 docker_changed=false
-install_text /etc/docker/daemon.json 0644 "$(cat docker-daemon.json)" && docker_changed=true
+merged_daemon="$(python3 - /etc/docker/daemon.json docker-daemon.json <<'PY'
+import json, sys
+from pathlib import Path
+
+existing_path, desired_path = Path(sys.argv[1]), Path(sys.argv[2])
+base = json.loads(existing_path.read_text()) if existing_path.is_file() else {}
+desired = json.loads(desired_path.read_text())
+for key, value in desired.items():
+    if isinstance(value, dict) and isinstance(base.get(key), dict):
+        merged = dict(base[key])
+        merged.update(value)
+        base[key] = merged
+    else:
+        base[key] = value
+print(json.dumps(base, indent=2))
+PY
+)"
+install_text /etc/docker/daemon.json 0644 "${merged_daemon}" && docker_changed=true
 
 metrics_env="$(printf 'STORAGE_METRICS_HOME=/home/%s\nSTORAGE_HOST_LABEL=%s\nSTORAGE_RESTIC_CACHE_DIR=%s\nSTORAGE_MEDIA_DIRS=%s\nSTORAGE_OTLP_URL=http://127.0.0.1:4318/v1/metrics' \
   "${user}" "${host_label}" "${restic_cache}" "${media_dirs}")"
@@ -83,8 +100,7 @@ if "${journald_changed}"; then
   journalctl --vacuum-size=1G || true
 fi
 if "${docker_changed}"; then
-  # Reload supported daemon.json keys (e.g. BuildKit GC) without restarting containers.
-  systemctl reload docker 2>/dev/null || kill -HUP "$(pidof dockerd)" 2>/dev/null || true
+  echo "NOTE: /etc/docker/daemon.json updated. Docker does not hot-reload builder.gc or default log-driver/log-opts on SIGHUP; run 'sudo systemctl restart docker' during a maintenance window to activate them."
 fi
 "${units_changed}" && systemctl daemon-reload
 systemctl enable --now infra-cache-maintain.timer infra-storage-metrics.timer
