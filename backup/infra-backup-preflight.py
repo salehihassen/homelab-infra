@@ -375,6 +375,7 @@ def checked_targets(stage: Path) -> list[tuple[str, Path]]:
 def evaluate_filesystems(stage: Path, payload_bytes: int) -> tuple[list[dict], list[str]]:
     stg_res = env_num("BACKUP_STAGING_RESERVE_MIB", 4096, int, 0) * MIB
     cache_res = env_num("BACKUP_CACHE_RESERVE_MIB", 1024, int, 0) * MIB
+    temp_res = env_num("BACKUP_TEMP_RESERVE_MIB", 1024, int, 0) * MIB
     root_res = env_num("BACKUP_ROOT_RESERVE_MIB", 4096, int, 0) * MIB
     conc_buf = env_num("BACKUP_CONCURRENT_WRITER_BUFFER_MIB", 1024, int, 0) * MIB
 
@@ -393,7 +394,11 @@ def evaluate_filesystems(stage: Path, payload_bytes: int) -> tuple[list[dict], l
     for grp in by_dev.values():
         roles = set(grp["roles"])
         payload = payload_bytes if "staging" in roles else 0
-        floor = max(stg_res if "staging" in roles else 0, root_res if ("root" in roles or "temp" in roles) else 0)
+        floor = max(
+            stg_res if "staging" in roles else 0,
+            root_res if "root" in roles else 0,
+            temp_res if "temp" in roles else 0,
+        )
         reserve = floor + (cache_res if "restic_cache" in roles else 0) + conc_buf
         required = payload + reserve
         shortfall = max(0, required - grp["free_bytes"])
