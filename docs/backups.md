@@ -8,7 +8,15 @@ key and repository password. Never put either host's credentials in Git.
 The shared timers run nightly at 03:15 plus up to 30 minutes jitter, and weekly
 on Sunday at 05:15 plus up to one hour jitter. Maintenance retains seven daily,
 five weekly and two monthly snapshots, checks metadata and reads a ten-percent
-data sample. Each host's repository, host tag and recovery password remain distinct.
+data sample. Server-1 additionally retains **every snapshot within 30 days** of
+its newest snapshot (`--keep-within 30d`), including multiple snapshots per day.
+Restic combines these keep rules with OR, so older daily/weekly/monthly recovery
+points are still retained. The window is relative to the newest snapshot, not
+the maintenance clock; stale backups therefore retain more, never less, than
+the most recent 30 days. Server-2's policy is unchanged. Maintenance requires
+`INFRA_HOST=server-1` or `server-2` and refuses to prune when that setting is
+missing or unsupported. Each host's repository, host tag and recovery password
+remain distinct.
 
 Server-1 runs system units as root. Server-2 runs user units; `backup/run.py`
 uses a bounded Docker helper to read files with their numeric ownership and call

@@ -172,8 +172,9 @@ Change Komodo's own services from the CLI, never from the Komodo UI.
 ## Backups
 
 Both hosts use the [shared backup playbook](docs/backups.md) and tooling in
-`backup/`. The same nightly capture, weekly maintenance, retention and restore
-workflow applies to both. Server-2 uses user units with a Docker helper and a
+`backup/`. Both share the nightly capture, weekly maintenance and restore
+workflow; their retention policies differ as described in the playbook.
+Server-2 uses user units with a Docker helper and a
 dedicated B2 bucket; server-1 uses root system units. Installation below is for
 system units; the shared playbook gives the user-unit installation steps.
 
