@@ -1,10 +1,10 @@
 [Unit]
-Description=Export host storage-category usage metrics every 10 minutes
+Description=Export host storage-category usage metrics every 3 minutes
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=10min
-RandomizedDelaySec=30s
+OnUnitActiveSec=3min
+RandomizedDelaySec=15s
 Unit=infra-storage-metrics.service
 
 [Install]

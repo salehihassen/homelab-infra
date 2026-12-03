@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Bounded host storage-category size exporter for observability (OTLP + textfile).
 
-Measures root-filesystem storage categories without crossing mount boundaries
-and reports Docker logical categories separately (Docker containerd image/cache
+Measures root-filesystem storage categories without crossing mount boundaries,
+reports dedicated non-root backup staging separately (physical_other_fs), and
+reports Docker logical categories separately (Docker containerd image/cache
 categories share underlying blocks and must not be summed as physical usage).
 """
 
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,12 @@ UNITS = {
     "b": 1, "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4, "pb": 1000**5,
     "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4, "pib": 1024**5,
 }
+DOCKER_DF_MAP = {
+    "Images": "docker_images_logical",
+    "Build Cache": "docker_build_cache_logical",
+    "Containers": "docker_containers_logical",
+    "Local Volumes": "docker_volumes_logical",
+}
 
 
 def parse_docker_size(text: str) -> int:
@@ -35,56 +43,132 @@ def parse_docker_size(text: str) -> int:
     return int(float(match.group(1)) * UNITS.get(match.group(2).lower(), 1))
 
 
-def dir_bytes_on_dev(path: Path, target_dev: int | None = None, timeout: int = 45) -> int:
+def accounting_for(category: str) -> str:
+    if category.endswith("_logical"):
+        return "logical_shared"
+    if category == "backup_staging_dedicated":
+        return "physical_other_fs"
+    return "physical_single_fs"
+
+
+def _effective_timeout(per_call: float, deadline: float | None) -> float | None:
+    if deadline is None:
+        return per_call
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.5:
+        return None
+    return min(per_call, remaining)
+
+
+def dir_bytes_on_dev(
+    path: Path,
+    target_dev: int | None = None,
+    timeout: float = 20.0,
+    deadline: float | None = None,
+) -> int | None:
     if not path.exists() or path.is_symlink():
         return 0
     try:
         st = path.lstat()
     except OSError:
-        return 0
+        return None
     if target_dev is not None and st.st_dev != target_dev:
         return 0
-    if path.is_file():
+    if stat.S_ISREG(st.st_mode):
         return st.st_blocks * 512
+    eff_timeout = _effective_timeout(timeout, deadline)
+    if eff_timeout is None:
+        return None
     # Use native du -sx -B1: exact physical block accounting on a single filesystem
     # (-x never crosses mounts), deduplicates hardlinks, and avoids arbitrary file caps.
     try:
         proc = subprocess.run(
             ["du", "-sx", "-B1", "--", str(path)],
-            capture_output=True, text=True, timeout=timeout, check=False,
+            capture_output=True, text=True, timeout=eff_timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return 0
+        return None
+    if proc.returncode != 0:
+        return None
     first = (proc.stdout or "").strip().splitlines()
     if not first:
-        return 0
+        return None
     try:
         return int(first[0].split()[0])
     except (ValueError, IndexError):
+        return None
+
+
+def _sum_paths(
+    paths: list[Path],
+    target_dev: int | None,
+    deadline: float | None,
+) -> int | None:
+    total = 0
+    for p in paths:
+        val = dir_bytes_on_dev(p, target_dev=target_dev, deadline=deadline)
+        if val is None:
+            return None
+        total += val
+    return total
+
+
+def docker_logs_bytes(containers_dir: Path, root_dev: int) -> int | None:
+    if not containers_dir.is_dir():
         return 0
-
-
-def docker_df_categories() -> dict[str, int]:
-    result = {"docker_images_logical": 0, "docker_build_cache_logical": 0,
-              "docker_containers_logical": 0, "docker_volumes_logical": 0}
+    total = 0
     try:
-        out = subprocess.check_output(["docker", "system", "df", "--format", "{{json .}}"],
-                                      text=True, stderr=subprocess.DEVNULL, timeout=45)
+        entries = list(containers_dir.glob("*/*-json.log*"))
+    except OSError:
+        return None
+    for p in entries:
+        try:
+            st = p.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and st.st_dev == root_dev:
+            total += st.st_blocks * 512
+    return total
+
+
+def docker_df_categories(deadline: float | None = None) -> tuple[dict[str, int], list[str]]:
+    eff_timeout = _effective_timeout(20.0, deadline)
+    if eff_timeout is None:
+        return {}, list(DOCKER_DF_MAP.values())
+    try:
+        out = subprocess.check_output(
+            ["docker", "system", "df", "--format", "{{json .}}"],
+            text=True, stderr=subprocess.DEVNULL, timeout=eff_timeout,
+        )
     except (OSError, subprocess.SubprocessError):
-        return result
-    mapping = {"Images": "docker_images_logical", "Build Cache": "docker_build_cache_logical",
-               "Containers": "docker_containers_logical", "Local Volumes": "docker_volumes_logical"}
+        return {}, list(DOCKER_DF_MAP.values())
+    values: dict[str, int] = {}
     for line in out.splitlines():
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if row.get("Type") in mapping:
-            result[mapping[row["Type"]]] = parse_docker_size(row.get("Size", ""))
-    return result
+        cat = DOCKER_DF_MAP.get(row.get("Type", ""))
+        if cat:
+            values[cat] = parse_docker_size(row.get("Size", ""))
+    errors = [cat for cat in DOCKER_DF_MAP.values() if cat not in values]
+    return values, errors
 
 
-def collect_categories(home: Path, root_path: Path = Path("/"), skip_docker: bool = False) -> dict[str, int]:
+def collect_categories(
+    home: Path,
+    root_path: Path = Path("/"),
+    skip_docker: bool = False,
+    budget_sec: float | None = None,
+    containers_dir: Path = Path("/var/lib/docker/containers"),
+    staging_path: Path = Path("/var/lib/infra-backup/staging"),
+) -> tuple[dict[str, int], dict[str, int]]:
+    if budget_sec is None:
+        try:
+            budget_sec = float(os.environ.get("STORAGE_METRICS_BUDGET_SEC", "90"))
+        except ValueError:
+            budget_sec = 90.0
+    deadline = time.monotonic() + max(5.0, budget_sec)
     root_dev = root_path.stat().st_dev
     media_paths = [Path("/opt/media-extract/data/media")]
     extra_media = os.environ.get("STORAGE_MEDIA_DIRS", "")
@@ -93,46 +177,64 @@ def collect_categories(home: Path, root_path: Path = Path("/"), skip_docker: boo
             media_paths.append(Path(item.strip()))
 
     restic_cache = Path(os.environ.get("STORAGE_RESTIC_CACHE_DIR") or "/var/cache/infra-backup")
-    cats: dict[str, int] = {
-        "scratch": dir_bytes_on_dev(home / ".t3" / "scratch", root_dev),
-        "backup_staging_root": (
-            dir_bytes_on_dev(Path("/var/lib/infra-backup"), root_dev)
-            + dir_bytes_on_dev(restic_cache, root_dev)
-        ),
-        "backup_staging_dedicated": dir_bytes_on_dev(Path("/var/lib/infra-backup/staging")),
-        "logs_journal": dir_bytes_on_dev(Path("/var/log/journal"), root_dev),
-        "logs_t3": dir_bytes_on_dev(home / ".t3" / "userdata" / "logs", root_dev),
-        "logs_docker": sum(
-            p.lstat().st_blocks * 512
-            for p in Path("/var/lib/docker/containers").glob("*/*-json.log*")
-            if p.is_file() and not p.is_symlink() and p.lstat().st_dev == root_dev
-        ) if Path("/var/lib/docker/containers").is_dir() else 0,
-        "media_root": sum(dir_bytes_on_dev(p, root_dev) for p in media_paths),
-        "caches_pkg": (
-            dir_bytes_on_dev(home / ".npm", root_dev)
-            + dir_bytes_on_dev(home / ".cache" / "uv", root_dev)
-            + dir_bytes_on_dev(home / ".cache" / "pip", root_dev)
-        ),
-        "docker_var_lib_root": (
-            dir_bytes_on_dev(Path("/var/lib/docker"), root_dev)
-            + dir_bytes_on_dev(Path("/var/lib/containerd"), root_dev)
-        ),
+    measured: dict[str, int | None] = {
+        "scratch": dir_bytes_on_dev(home / ".t3" / "scratch", root_dev, deadline=deadline),
+        "backup_staging_root": _sum_paths([Path("/var/lib/infra-backup"), restic_cache], root_dev, deadline),
+        "logs_journal": dir_bytes_on_dev(Path("/var/log/journal"), root_dev, deadline=deadline),
+        "logs_t3": dir_bytes_on_dev(home / ".t3" / "userdata" / "logs", root_dev, deadline=deadline),
+        "logs_docker": docker_logs_bytes(containers_dir, root_dev),
+        "media_root": _sum_paths(media_paths, root_dev, deadline),
+        "caches_pkg": _sum_paths([home / ".npm", home / ".cache" / "uv", home / ".cache" / "pip"], root_dev, deadline),
+        "docker_var_lib_root": _sum_paths([Path("/var/lib/docker"), Path("/var/lib/containerd")], root_dev, deadline),
     }
+
+    # Measure dedicated backup staging only when it is actually on a separate filesystem from root
+    # so we never double-count root-hosted staging under both categories.
+    if staging_path.exists() and not staging_path.is_symlink():
+        try:
+            stg_dev = staging_path.lstat().st_dev
+        except OSError:
+            measured["backup_staging_dedicated"] = None
+        else:
+            if stg_dev != root_dev:
+                measured["backup_staging_dedicated"] = dir_bytes_on_dev(staging_path, target_dev=stg_dev, deadline=deadline)
+
+    values: dict[str, int] = {}
+    errors: dict[str, int] = {}
+    for cat, val in measured.items():
+        if val is None:
+            errors[cat] = 1
+        else:
+            values[cat] = val
+            errors[cat] = 0
+
     if not skip_docker:
-        cats.update(docker_df_categories())
-    return cats
+        df_vals, df_errs = docker_df_categories(deadline=deadline)
+        for cat, val in df_vals.items():
+            values[cat] = val
+            errors[cat] = 0
+        for cat in df_errs:
+            errors[cat] = 1
+
+    return values, errors
 
 
-def format_prom(categories: dict[str, int], host: str, ts: int) -> str:
+def format_prom(categories: dict[str, int], scrape_errors: dict[str, int], host: str, ts: int) -> str:
     lines = [
-        "# HELP host_storage_category_bytes Bounded per-category storage usage in bytes. Note: *_logical Docker categories share containerd blocks and are not additive.",
+        "# HELP host_storage_category_bytes Bounded per-category storage usage in bytes. Note: *_logical Docker categories share containerd blocks and are not additive; physical_other_fs measures separate mounts.",
         "# TYPE host_storage_category_bytes gauge",
     ]
     for cat, val in sorted(categories.items()):
-        accounting = "logical_shared" if cat.endswith("_logical") else "physical_single_fs"
+        accounting = accounting_for(cat)
         lines.append(
             f'host_storage_category_bytes{{host="{host}",category="{cat}",accounting="{accounting}"}} {val}'
         )
+    lines += [
+        "# HELP host_storage_category_scrape_error 1 if measuring the storage category failed or timed out, 0 otherwise.",
+        "# TYPE host_storage_category_scrape_error gauge",
+    ]
+    for cat, err in sorted(scrape_errors.items()):
+        lines.append(f'host_storage_category_scrape_error{{host="{host}",category="{cat}"}} {err}')
     lines += [
         "# HELP host_storage_metrics_timestamp_seconds Unix timestamp of last storage attribution sample.",
         "# TYPE host_storage_metrics_timestamp_seconds gauge",
@@ -141,19 +243,65 @@ def format_prom(categories: dict[str, int], host: str, ts: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_otlp_payload(categories: dict[str, int], host: str, now_ns: int) -> dict:
-    data_points = []
-    for cat, val in sorted(categories.items()):
-        accounting = "logical_shared" if cat.endswith("_logical") else "physical_single_fs"
-        data_points.append({
+def build_otlp_payload(
+    categories: dict[str, int],
+    scrape_errors: dict[str, int],
+    host: str,
+    now_ns: int,
+) -> dict:
+    ts_str = str(now_ns)
+    cat_points = [
+        {
             "attributes": [
                 {"key": "category", "value": {"stringValue": cat}},
-                {"key": "accounting", "value": {"stringValue": accounting}},
+                {"key": "accounting", "value": {"stringValue": accounting_for(cat)}},
                 {"key": "host", "value": {"stringValue": host}},
             ],
-            "timeUnixNano": str(now_ns),
+            "timeUnixNano": ts_str,
             "asDouble": float(val),
-        })
+        }
+        for cat, val in sorted(categories.items())
+    ]
+    err_points = [
+        {
+            "attributes": [
+                {"key": "category", "value": {"stringValue": cat}},
+                {"key": "host", "value": {"stringValue": host}},
+            ],
+            "timeUnixNano": ts_str,
+            "asDouble": float(err),
+        }
+        for cat, err in sorted(scrape_errors.items())
+    ]
+    ts_points = [
+        {
+            "attributes": [
+                {"key": "host", "value": {"stringValue": host}},
+            ],
+            "timeUnixNano": ts_str,
+            "asDouble": float(now_ns // 1_000_000_000),
+        }
+    ]
+    metrics_list = [
+        {
+            "name": "host_storage_category_bytes",
+            "description": "Bounded per-category storage usage in bytes",
+            "unit": "By",
+            "gauge": {"dataPoints": cat_points},
+        },
+        {
+            "name": "host_storage_category_scrape_error",
+            "description": "1 if measuring the storage category failed or timed out, 0 otherwise",
+            "unit": "1",
+            "gauge": {"dataPoints": err_points},
+        },
+        {
+            "name": "host_storage_metrics_timestamp_seconds",
+            "description": "Unix timestamp of last storage attribution sample",
+            "unit": "s",
+            "gauge": {"dataPoints": ts_points},
+        },
+    ]
     return {
         "resourceMetrics": [{
             "resource": {
@@ -164,12 +312,7 @@ def build_otlp_payload(categories: dict[str, int], host: str, now_ns: int) -> di
             },
             "scopeMetrics": [{
                 "scope": {"name": "infra-storage-metrics"},
-                "metrics": [{
-                    "name": "host_storage_category_bytes",
-                    "description": "Bounded per-category storage usage in bytes",
-                    "unit": "By",
-                    "gauge": {"dataPoints": data_points},
-                }],
+                "metrics": metrics_list,
             }],
         }]
     }
@@ -211,17 +354,18 @@ def main() -> None:
     args = parser.parse_args()
 
     ts = int(time.time())
-    cats = collect_categories(Path(args.home), skip_docker=args.skip_docker)
-    prom = format_prom(cats, args.host_label, ts)
+    cats, errs = collect_categories(Path(args.home), skip_docker=args.skip_docker)
+    prom = format_prom(cats, errs, args.host_label, ts)
     if args.textfile:
         write_atomic(Path(args.textfile), prom)
     if not args.no_push and args.otlp_url:
         try:
-            push_otlp(args.otlp_url, build_otlp_payload(cats, args.host_label, ts * 1_000_000_000))
+            push_otlp(args.otlp_url, build_otlp_payload(cats, errs, args.host_label, ts * 1_000_000_000))
         except (OSError, urllib.error.URLError, RuntimeError) as exc:
             print(f"infra-storage-metrics: OTLP push warning: {exc}", file=sys.stderr, flush=True)
             sys.exit(1)
-    print(f"infra-storage-metrics: exported {len(cats)} categories for host={args.host_label}", flush=True)
+    failed = sum(errs.values())
+    print(f"infra-storage-metrics: exported {len(cats)} categories ({failed} errors) for host={args.host_label}", flush=True)
 
 
 if __name__ == "__main__":

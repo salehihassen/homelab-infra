@@ -3,14 +3,20 @@
 
 Enforces a configurable usable free-space reserve (default 50 GiB) BEFORE any
 bulk copy or image build starts, and rechecks headroom between phases / after
-completion. Unknown allocation sizes are refused unless an explicit conservative
-default is requested.
+completion. Unknown or unreadable allocation sizes are refused unless bounded.
+
+Exit codes:
+  0  Check passed / wrapped command succeeded
+  1  Refused due to insufficient free space
+  2  Invalid arguments, unknown allocation size, or unreadable source
+  3  Wrapped copy or build command failed
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -24,29 +30,49 @@ def fmt_gib(num_bytes: int) -> str:
     return f"{num_bytes / GIB:.2f} GiB"
 
 
+def _file_bytes(st: os.stat_result) -> int:
+    return max(st.st_size, st.st_blocks * 512)
+
+
 def walk_same_fs_bytes(path: Path) -> int:
-    if not path.exists() or path.is_symlink():
-        return 0
+    try:
+        st = path.lstat()
+    except OSError as exc:
+        raise OSError(f"cannot stat {path}: {exc}") from exc
+    if path.is_symlink():
+        return st.st_size
     if path.is_file():
-        return path.lstat().st_size
-    root_dev, total = path.lstat().st_dev, 0
-    for base, dirs, files in os.walk(path, followlinks=False):
-        dirs[:] = [d for d in dirs if not Path(base, d).is_symlink() and _dev(Path(base, d)) == root_dev]
+        return _file_bytes(st)
+    root_dev, total = st.st_dev, 0
+    errors: list[str] = []
+
+    def on_walk_error(exc: OSError) -> None:
+        errors.append(str(exc))
+
+    for base, dirs, files in os.walk(path, followlinks=False, onerror=on_walk_error):
+        kept_dirs: list[str] = []
+        for d in dirs:
+            dp = Path(base, d)
+            try:
+                dst = dp.lstat()
+            except OSError as exc:
+                errors.append(f"{dp}: {exc}")
+                continue
+            if not dp.is_symlink() and dst.st_dev == root_dev:
+                kept_dirs.append(d)
+        dirs[:] = kept_dirs
         for name in files:
             p = Path(base, name)
+            try:
+                fst = p.lstat()
+            except OSError as exc:
+                errors.append(f"{p}: {exc}")
+                continue
             if not p.is_symlink():
-                try:
-                    total += p.lstat().st_size
-                except OSError:
-                    pass
+                total += _file_bytes(fst)
+    if errors:
+        raise OSError(f"unreadable entries under {path}: {errors[0]}")
     return total
-
-
-def _dev(p: Path) -> int | None:
-    try:
-        return p.lstat().st_dev
-    except OSError:
-        return None
 
 
 def resolve_probe_path(path: Path) -> Path:
@@ -54,6 +80,28 @@ def resolve_probe_path(path: Path) -> Path:
     while not cur.exists() and cur != cur.parent:
         cur = cur.parent
     return cur
+
+
+def validate_args(args: argparse.Namespace) -> None:
+    for name, min_val in (
+        ("reserve_gib", 0.0),
+        ("concurrent_buffer_gib", 0.0),
+        ("unknown_estimate_gib", 0.0),
+        ("multiplier", 1.0),
+    ):
+        val = getattr(args, name, None)
+        if val is not None and (not math.isfinite(val) or val < min_val):
+            print(
+                f"storage-guard: invalid --{name.replace('_', '-')}: must be finite and >= {min_val}, got {val!r}",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+    if args.estimate_gib is not None and (not math.isfinite(args.estimate_gib) or args.estimate_gib < 0.0):
+        print(
+            f"storage-guard: invalid --estimate-gib: must be finite and >= 0, got {args.estimate_gib!r}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
 
 def evaluate_space(
@@ -86,7 +134,11 @@ def evaluate_space(
 
 def compute_estimate(args: argparse.Namespace) -> int:
     if args.sources:
-        raw = sum(walk_same_fs_bytes(Path(s).expanduser()) for s in args.sources)
+        try:
+            raw = sum(walk_same_fs_bytes(Path(s).expanduser()) for s in args.sources)
+        except OSError as exc:
+            print(f"storage-guard: REFUSED — incomplete source measurement: {exc}", file=sys.stderr)
+            sys.exit(2)
         return int(raw * args.multiplier)
     if args.estimate_gib is not None:
         return int(args.estimate_gib * GIB)
@@ -100,24 +152,30 @@ def compute_estimate(args: argparse.Namespace) -> int:
     sys.exit(2)
 
 
-def check_or_exit(result: dict, label: str, as_json: bool = False) -> None:
-    if as_json:
-        print(json.dumps(result, indent=2))
-    else:
-        status = "PASS" if result["ok"] else "REFUSED"
-        out = sys.stdout if result["ok"] else sys.stderr
-        print(
-            f"storage-guard [{label}] {status}: target={result['probe_path']} "
-            f"available={fmt_gib(result['available_bytes'])} "
-            f"needed={fmt_gib(result['needed_bytes'])} "
-            f"reserve={fmt_gib(result['reserve_bytes'])} "
-            f"projected_free={fmt_gib(result['projected_free_bytes'])}"
-            + (f" shortfall={fmt_gib(result['shortfall_bytes'])}" if not result["ok"] else ""),
-            file=out,
-            flush=True,
-        )
+def format_status_line(result: dict, label: str) -> str:
+    status = "PASS" if result["ok"] else "REFUSED"
+    return (
+        f"storage-guard [{label}] {status}: target={result['probe_path']} "
+        f"available={fmt_gib(result['available_bytes'])} "
+        f"needed={fmt_gib(result['needed_bytes'])} "
+        f"reserve={fmt_gib(result['reserve_bytes'])} "
+        f"projected_free={fmt_gib(result['projected_free_bytes'])}"
+        + (f" shortfall={fmt_gib(result['shortfall_bytes'])}" if not result["ok"] else "")
+    )
+
+
+def check_or_exit(result: dict, label: str, as_json: bool = False, emit_on_pass: bool = True) -> None:
     if not result["ok"]:
+        if as_json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(format_status_line(result, label), file=sys.stderr, flush=True)
         sys.exit(1)
+    if emit_on_pass:
+        if as_json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(format_status_line(result, label), file=sys.stdout, flush=True)
 
 
 def add_common_flags(p: argparse.ArgumentParser, default_reserve: float = 50.0) -> None:
@@ -131,6 +189,7 @@ def add_common_flags(p: argparse.ArgumentParser, default_reserve: float = 50.0) 
 
 
 def cmd_check(args: argparse.Namespace) -> None:
+    validate_args(args)
     est = compute_estimate(args)
     res = evaluate_space(
         Path(args.target),
@@ -141,30 +200,62 @@ def cmd_check(args: argparse.Namespace) -> None:
     check_or_exit(res, "check", as_json=args.json)
 
 
+def _run_wrapped(cmd: list[str], label: str) -> None:
+    try:
+        subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"storage-guard [{label}] FAILED: wrapped command exited with code {exc.returncode}",
+            file=sys.stderr,
+            flush=True,
+        )
+        sys.exit(3)
+    except OSError as exc:
+        print(f"storage-guard [{label}] FAILED: cannot execute {cmd[0]}: {exc}", file=sys.stderr, flush=True)
+        sys.exit(3)
+
+
+def _report_postcheck(label: str, before: dict, after: dict, reserve: int, as_json: bool) -> None:
+    delta = before["available_bytes"] - after["available_bytes"]
+    if as_json:
+        print(json.dumps({"preflight": before, "postcheck": after, "delta_bytes": delta}, indent=2))
+    else:
+        print(
+            f"storage-guard [{label}-done]: free_before={fmt_gib(before['available_bytes'])} "
+            f"free_after={fmt_gib(after['available_bytes'])} delta={fmt_gib(delta)}",
+            flush=True,
+        )
+    if not after["ok"]:
+        print(
+            f"storage-guard [{label}-postcheck] WARNING: free space {fmt_gib(after['available_bytes'])} "
+            f"dropped below reserve {fmt_gib(reserve)}; review usage before starting more work.",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def cmd_copy(args: argparse.Namespace) -> None:
+    validate_args(args)
     dst = Path(args.dest).expanduser()
     args.sources = args.src
     est = compute_estimate(args)
     reserve = int(args.reserve_gib * GIB)
     conc = int(args.concurrent_buffer_gib * GIB)
     before = evaluate_space(dst, est, reserve, conc)
-    check_or_exit(before, "copy-preflight", as_json=args.json)
+    check_or_exit(before, "copy-preflight", as_json=args.json, emit_on_pass=not args.json)
 
-    cmd = ["cp", "-a", "--", *args.src, str(dst)]
+    # -x keeps copy on a single filesystem to match walk_same_fs_bytes estimation.
+    cmd = ["cp", "-ax", "--", *args.src, str(dst)]
     if args.rsync:
-        cmd = ["rsync", "-a", "--", *args.src, str(dst)]
-    subprocess.run(cmd, check=True)
+        cmd = ["rsync", "-ax", "--", *args.src, str(dst)]
+    _run_wrapped(cmd, "copy")
 
     after = evaluate_space(dst, 0, reserve, 0)
-    delta = before["available_bytes"] - after["available_bytes"]
-    print(
-        f"storage-guard [copy-done]: free_before={fmt_gib(before['available_bytes'])} "
-        f"free_after={fmt_gib(after['available_bytes'])} delta={fmt_gib(delta)}",
-        flush=True,
-    )
+    _report_postcheck("copy", before, after, reserve, as_json=args.json)
 
 
 def cmd_build(args: argparse.Namespace) -> None:
+    validate_args(args)
     build_cmd = args.command
     if build_cmd and build_cmd[0] == "--":
         build_cmd = build_cmd[1:]
@@ -177,24 +268,12 @@ def cmd_build(args: argparse.Namespace) -> None:
     reserve = int(args.reserve_gib * GIB)
     conc = int(args.concurrent_buffer_gib * GIB)
     before = evaluate_space(target, est, reserve, conc)
-    check_or_exit(before, "build-preflight", as_json=args.json)
+    check_or_exit(before, "build-preflight", as_json=args.json, emit_on_pass=not args.json)
 
-    subprocess.run(build_cmd, check=True)
+    _run_wrapped(build_cmd, "build")
 
     after = evaluate_space(target, 0, reserve, 0)
-    delta = before["available_bytes"] - after["available_bytes"]
-    print(
-        f"storage-guard [build-done]: free_before={fmt_gib(before['available_bytes'])} "
-        f"free_after={fmt_gib(after['available_bytes'])} delta={fmt_gib(delta)}",
-        flush=True,
-    )
-    if not after["ok"]:
-        print(
-            f"storage-guard [build-postcheck] WARNING: free space {fmt_gib(after['available_bytes'])} "
-            f"dropped below reserve {fmt_gib(reserve)}; review build cache/images before starting more work.",
-            file=sys.stderr,
-            flush=True,
-        )
+    _report_postcheck("build", before, after, reserve, as_json=args.json)
 
 
 def main() -> None:
@@ -208,7 +287,7 @@ def main() -> None:
 
     p_copy = sub.add_parser("copy", help="Preflight-guarded bulk copy")
     add_common_flags(p_copy)
-    p_copy.add_argument("--rsync", action="store_true", help="Use rsync -a instead of cp -a")
+    p_copy.add_argument("--rsync", action="store_true", help="Use rsync -ax instead of cp -ax")
     p_copy.add_argument("src", nargs="+")
     p_copy.add_argument("dest")
 

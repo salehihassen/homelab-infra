@@ -7,12 +7,15 @@ set -Eeuo pipefail
 dry_run=false
 [[ "${1:-}" == "--dry-run" ]] && dry_run=true
 
+[[ ${EUID} -ne 0 ]] || { echo "infra-cache-maintain: refusing to run as root; configure the non-root user drop-in." >&2; exit 1; }
+
 npm_budget_mib="${NPM_CACHE_BUDGET_MIB:-2048}"
 uv_budget_mib="${UV_CACHE_BUDGET_MIB:-2048}"
 home_dir="${HOME:?HOME must be set}"
 
 # Refuse cleanup if an active package install/build is in flight.
-if pgrep -x -u "${USER:-$(id -un)}" '(npm|npx|pnpm|yarn|uv|pip|pip3)' >/dev/null 2>&1; then
+# Match full command line because npm rewrites comm and pnpm/yarn often run under node.
+if pgrep -u "${USER:-$(id -un)}" -f '(^|/)(npm|npx|pnpm|yarn|uv|pip3?)( |$)' >/dev/null 2>&1; then
   echo "infra-cache-maintain: active package manager process detected; skipping cache maintenance."
   exit 0
 fi

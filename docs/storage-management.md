@@ -22,8 +22,10 @@ infra-storage-guard check --target / --estimate-gib 15 --reserve-gib 50
 
 - Prefer referencing existing archive or repository trees over copying large
   trees into ephemeral task scratch directories.
-- `scripts/agent-archive-sync.sh` checks destination free space against its
-  source size plus a 50 GiB reserve before starting `rsync`.
+- `scripts/agent-archive-sync.sh` estimates incremental transfer size via
+  `rsync -axn --stats` and checks destination free space against pending
+  transfer plus a 50 GiB reserve before starting `rsync -ax` (failing closed if
+  destination free space cannot be determined).
 - For multi-phase builds or copies, recheck free space between phases to
   account for concurrent writers.
 
@@ -65,20 +67,26 @@ infra-storage-guard check --target / --estimate-gib 15 --reserve-gib 50
 
 ## 4. Category growth attribution and alerting
 
-`infra-storage-metrics.timer` runs every 10 minutes (`Nice=19`,
-`IOSchedulingClass=idle`, bounded single-filesystem traversal that never
-crosses mounts) and exports `host_storage_category_bytes` via OTLP/HTTP to
-local Alloy (`http://127.0.0.1:4318/v1/metrics` -> Prometheus) as well as
-`/var/lib/infra-storage-metrics/storage_categories.prom`.
+`infra-storage-metrics.timer` runs every 3 minutes (`Nice=19`,
+`IOSchedulingClass=idle`, bounded single-filesystem traversal with an overall
+time budget that never crosses mounts) and exports `host_storage_category_bytes`,
+`host_storage_category_scrape_error`, and `host_storage_metrics_timestamp_seconds`
+via OTLP/HTTP to local Alloy (`http://127.0.0.1:4318/v1/metrics` -> Prometheus)
+as well as `/var/lib/infra-storage-metrics/storage_categories.prom`. The 3-minute
+cadence keeps all series fresh inside Prometheus's 5-minute default lookback.
 
-Categories: `scratch`, `backup_staging_root`, `backup_staging_dedicated`,
-`logs_journal`, `logs_t3`, `logs_docker`, `media_root`, `caches_pkg`,
-`docker_var_lib_root`, and Docker logical categories (`docker_*_logical`).
+Categories: `scratch`, `backup_staging_root`, `backup_staging_dedicated`
+(emitted with `accounting="physical_other_fs"` only when `/var/lib/infra-backup/staging`
+is on a separate filesystem from `/`), `logs_journal`, `logs_t3`, `logs_docker`,
+`media_root`, `caches_pkg`, `docker_var_lib_root`, and Docker logical categories
+(`docker_*_logical`). Failed or timed-out measurements are omitted from
+`host_storage_category_bytes` and reported via `host_storage_category_scrape_error=1`.
 
 > **Accounting caveat:** Docker with the containerd image store shares layers
 > and content blobs across images, build cache, and container rootfs. Do **not**
-> sum `accounting="logical_shared"` categories as additive physical bytes; use
-> `docker_var_lib_root` and `node_filesystem_avail_bytes` for true physical
+> sum `accounting="logical_shared"` or `accounting="physical_other_fs"`
+> categories into root physical bytes; use `accounting="physical_single_fs"`,
+> `docker_var_lib_root`, and `node_filesystem_avail_bytes` for true physical
 > root consumption.
 
 Root-disk threshold and exhaustion-projection alerts (`HostRootDiskLow` <75 GiB,
@@ -89,4 +97,4 @@ live in `hosts/server-1/observability/prometheus-rules.yml`.
 
 1. Check `df -h /` and `/var/lib/infra-storage-metrics/storage_categories.prom` (or `topk(10, host_storage_category_bytes)` and `delta(host_storage_category_bytes[1h])` in Grafana) before deleting anything.
 2. Pause active bulk copies/builds; reclaim only disposable caches first (`docker builder prune --keep-storage 12GB`, `infra-cache-maintain`, `journalctl --vacuum-size=1G`) and record paths + `df` deltas.
-3. Never delete non-cache state, databases, media, or snapshots without explicit owner review and verified recovery copies. Review `df -h`, BuildKit cache, scratch trees, and `last-space-metrics.json` monthly.
+3. Never delete non-cache state, databases, media, or snapshots without explicit owner review and verified recovery copies. Review `df -h`, BuildKit cache, scratch trees, and backup staging space reports monthly.

@@ -122,7 +122,7 @@ services:
       PERIPHERY_DISABLE_TERMINALS: "true"
       PERIPHERY_DISABLE_CONTAINER_TERMINALS: "true"
       PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname
-      # Align stats polling with Core monitoring; reduces /proc polling overhead.
+      # Poll stats every 30s (Core KOMODO_MONITORING_INTERVAL is 15-sec) to reduce /proc polling overhead.
       PERIPHERY_STATS_POLLING_RATE: 30-sec
     volumes:
       - /opt/komodo/keys:/config/keys
