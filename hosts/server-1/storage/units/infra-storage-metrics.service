@@ -1,0 +1,12 @@
+[Unit]
+Description=Export bounded host storage-category usage metrics to observability
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/infra-storage/metrics.env
+ExecStart=/usr/local/sbin/infra-storage-metrics
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=180s
+NoNewPrivileges=true
+PrivateTmp=true

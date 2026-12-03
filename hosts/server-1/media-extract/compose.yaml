@@ -1,8 +1,15 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   gluetun:
     image: ${MEDIA_GLUETUN_IMAGE:?Set MEDIA_GLUETUN_IMAGE in media-extract/.env}
     container_name: media-gluetun
     restart: unless-stopped
+    logging: *default-logging
     cap_add:
     - NET_ADMIN
     devices:
@@ -48,6 +55,7 @@ services:
     image: ${MEDIA_QBITTORRENT_IMAGE:?Set MEDIA_QBITTORRENT_IMAGE in media-extract/.env}
     container_name: media-qbittorrent
     restart: unless-stopped
+    logging: *default-logging
     network_mode: service:gluetun
     depends_on:
       gluetun:
@@ -73,6 +81,7 @@ services:
         create_host_path: false
   prowlarr:
     restart: unless-stopped
+    logging: *default-logging
     environment:
       PUID: ${MEDIA_PUID:?Set MEDIA_PUID in media-extract/.env}
       PGID: ${MEDIA_PGID:?Set MEDIA_PGID in media-extract/.env}
@@ -98,6 +107,7 @@ services:
     image: ${MEDIA_FLARESOLVERR_IMAGE:?Set MEDIA_FLARESOLVERR_IMAGE in media-extract/.env}
     container_name: media-flaresolverr
     restart: unless-stopped
+    logging: *default-logging
     ports:
     - mode: ingress
       host_ip: 127.0.0.1
@@ -118,6 +128,7 @@ services:
         create_host_path: false
   sonarr:
     restart: unless-stopped
+    logging: *default-logging
     environment:
       PUID: ${MEDIA_PUID:?Set MEDIA_PUID in media-extract/.env}
       PGID: ${MEDIA_PGID:?Set MEDIA_PGID in media-extract/.env}
@@ -164,6 +175,7 @@ services:
         create_host_path: false
   radarr:
     restart: unless-stopped
+    logging: *default-logging
     environment:
       PUID: ${MEDIA_PUID:?Set MEDIA_PUID in media-extract/.env}
       PGID: ${MEDIA_PGID:?Set MEDIA_PGID in media-extract/.env}
@@ -210,6 +222,7 @@ services:
         create_host_path: false
   jellyfin:
     restart: unless-stopped
+    logging: *default-logging
     environment:
       PUID: ${MEDIA_PUID:?Set MEDIA_PUID in media-extract/.env}
       PGID: ${MEDIA_PGID:?Set MEDIA_PGID in media-extract/.env}
@@ -248,6 +261,7 @@ services:
     profiles:
     - rip
     restart: unless-stopped
+    logging: *default-logging
     environment:
       USER_ID: ${MEDIA_PUID:?Set MEDIA_PUID in media-extract/.env}
       GROUP_ID: ${MEDIA_PGID:?Set MEDIA_PGID in media-extract/.env}
@@ -306,6 +320,7 @@ services:
     profiles:
     - rip
     restart: unless-stopped
+    logging: *default-logging
     environment:
       USER_ID: ${MEDIA_PUID:?Set MEDIA_PUID in media-extract/.env}
       GROUP_ID: ${MEDIA_PGID:?Set MEDIA_PGID in media-extract/.env}

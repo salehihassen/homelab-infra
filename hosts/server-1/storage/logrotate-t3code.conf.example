@@ -1,0 +1,12 @@
+# Rotate the append-only T3 Code boot service log without restarting the service.
+# Installed to /etc/logrotate.d/t3code-boot-service with the host user substituted.
+/home/__USER__/.t3/userdata/logs/boot-service.log {
+    size 100M
+    rotate 5
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su __USER__ __GROUP__
+}

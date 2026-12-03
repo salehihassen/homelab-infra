@@ -24,22 +24,9 @@ done
   echo "Usage: $0 --target <user>@<collector> --host-label <name> [--install-timer]" >&2; exit 2; }
 
 archive="/opt/agent-archive/$host_label"
-declare -A sources=(
-  [claude]="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
-  [codex]="${CODEX_HOME:-$HOME/.codex}/sessions"
-  [pi]="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/sessions"
-)
-
-synced=0
-for agent in claude codex pi; do
-  source_dir="${sources[$agent]}"
-  [[ -d "$source_dir" ]] || continue
-  rsync -a --mkpath --chmod=Du=rwx,Dgo=,Fu=rw,Fgo= \
-    "$source_dir/" "$target:$archive/$agent/"
-  echo "synced $source_dir -> $target:$archive/$agent/"
-  synced=1
-done
-((synced)) || echo "No agent session directories found." >&2
+reserve_gib="${ARCHIVE_SYNC_RESERVE_GIB:-50}"
+[[ "$reserve_gib" =~ ^[0-9]+$ ]] || {
+  echo "agent-archive-sync: ARCHIVE_SYNC_RESERVE_GIB must be a non-negative integer, got '$reserve_gib'" >&2; exit 2; }
 
 if ((install_timer)); then
   unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -70,3 +57,53 @@ EOF
   echo "Installed agent-archive-sync.timer; it runs while you are logged in"
   echo "(or always, after: sudo loginctl enable-linger $USER)."
 fi
+
+declare -A sources=(
+  [claude]="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+  [codex]="${CODEX_HOME:-$HOME/.codex}/sessions"
+  [pi]="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/sessions"
+)
+
+# Preflight space guard on the destination host using incremental transfer size
+# (rsync dry-run stats, single-FS -x). Fails closed if destination free space
+# cannot be determined.
+has_sources=0
+transfer_kb=0
+for agent in claude codex pi; do
+  source_dir="${sources[$agent]}"
+  [[ -d "$source_dir" ]] || continue
+  has_sources=1
+  stats_out="$(rsync -axn --stats --mkpath --chmod=Du=rwx,Dgo=,Fu=rw,Fgo= \
+    "$source_dir/" "$target:$archive/$agent/" 2>/dev/null || true)"
+  xfer_bytes="$(printf '%s\n' "$stats_out" | awk -F: '/Total transferred file size:/ {gsub(/[^0-9]/, "", $2); print $2; exit}')"
+  if [[ "$xfer_bytes" =~ ^[0-9]+$ ]]; then
+    transfer_kb=$((transfer_kb + (xfer_bytes + 1023) / 1024))
+  else
+    kb="$(du -skx "$source_dir" 2>/dev/null | awk '{print $1}')"
+    transfer_kb=$((transfer_kb + ${kb:-0}))
+  fi
+done
+
+if ((has_sources)); then
+  remote_avail_kb="$(ssh -o BatchMode=yes "$target" "df -Pk /opt/agent-archive 2>/dev/null || df -Pk /" | awk 'NR==2 {print $4}')"
+  if [[ ! "$remote_avail_kb" =~ ^[0-9]+$ ]]; then
+    echo "agent-archive-sync: REFUSED — could not determine free space on destination $target." >&2
+    exit 1
+  fi
+  need_kb=$((transfer_kb + reserve_gib * 1024 * 1024))
+  if ((remote_avail_kb < need_kb)); then
+    echo "agent-archive-sync: REFUSED — destination $target has $((remote_avail_kb / 1024 / 1024)) GiB free, below pending transfer ($((transfer_kb / 1024)) MiB) + ${reserve_gib} GiB reserve." >&2
+    exit 1
+  fi
+fi
+
+synced=0
+for agent in claude codex pi; do
+  source_dir="${sources[$agent]}"
+  [[ -d "$source_dir" ]] || continue
+  rsync -ax --mkpath --chmod=Du=rwx,Dgo=,Fu=rw,Fgo= \
+    "$source_dir/" "$target:$archive/$agent/"
+  echo "synced $source_dir -> $target:$archive/$agent/"
+  synced=1
+done
+((synced)) || echo "No agent session directories found." >&2

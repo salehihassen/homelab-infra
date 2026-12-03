@@ -1,0 +1,11 @@
+[Unit]
+Description=Safe bounded npm and uv cache maintenance
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/infra-cache-maintain
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true

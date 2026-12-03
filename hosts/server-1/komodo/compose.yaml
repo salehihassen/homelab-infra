@@ -122,10 +122,14 @@ services:
       PERIPHERY_DISABLE_TERMINALS: "true"
       PERIPHERY_DISABLE_CONTAINER_TERMINALS: "true"
       PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname
+      # Poll stats every 30s (Core KOMODO_MONITORING_INTERVAL is 15-sec) to reduce /proc polling overhead.
+      PERIPHERY_STATS_POLLING_RATE: 30-sec
     volumes:
       - /opt/komodo/keys:/config/keys
       - /var/run/docker.sock:/var/run/docker.sock
-      - /proc:/proc
+      # Do not bind-mount host /proc:/proc: container /proc already exposes
+      # host CPU/memory/loadavg, while mounting host PIDs triggers recurring
+      # docker-default AppArmor ptrace(read) denials without weakening AppArmor.
       # Compose resolves paths on the client, so Periphery sees the stack
       # definitions, build contexts, env files and secrets at their host paths.
       - ${KOMODO_REPOS_DIR:?Set KOMODO_REPOS_DIR in komodo/.env}:${KOMODO_REPOS_DIR}:ro
