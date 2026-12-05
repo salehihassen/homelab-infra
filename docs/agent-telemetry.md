@@ -171,6 +171,55 @@ bash agent-archive-sync.sh --target <user>@<collector> --host-label <machine> --
 On the collector host itself, the session directories are backed up in place
 through the untracked `backup/host.local.yaml`, so no sync is needed.
 
+### Antigravity CLI (`agy`)
+
+Run one command as the account that runs `agy` on Tailnet Linux with Python 3
+and a systemd user manager:
+
+```bash
+python3 scripts/agy-otel.py install --endpoint https://otel.<zone>
+```
+
+For NixOS or another system using a uv-managed Python, invoke that interpreter
+directly:
+
+```bash
+"$(uv python find --managed-python)" scripts/agy-otel.py install --endpoint https://otel.<zone>
+```
+
+The installer saves the interpreter's absolute path in both the hook and the
+timer's service. Rerun the installer after replacing or removing that Python.
+
+Use the HTTPS base URL without a signal path. Omit `--endpoint` to use an
+existing saved URL. The installer reuses the machine's writer from
+`~/.config/agent-otel/credentials` or prompts privately for its `name:password`
+on first install. Supply `--host-label <machine>` when the observability source
+label differs from the hostname. Rerun the same command from an updated checkout
+to upgrade.
+
+The installer checks both OTLP paths, installs the sender, enables its timer,
+and merges the `agent-otel` hook into `~/.gemini/config/hooks.json`. Start or resume a conversation in a new CLI
+process. In Langfuse, filter by `harness:agy` and the source host under **User**.
+Each completed turn is a trace under the conversation ID, with invocation
+intervals and tool-completion observations. In Loki, query
+`{service_name="agy", host_name="<machine>"}` for session starts and turn stops.
+
+The hooks send model labels, tool names, timing, and outcomes. Invocation
+intervals can include tool execution, and tool observations record completion
+time. Prompt and response contents, tool arguments and results, tokens, cost,
+and historical conversations are outside this integration. Completed records
+queue in `~/.local/state/agy-otel/queue.sqlite3`. The worker attempts delivery
+every 30 seconds while the systemd user manager runs and prunes queued records
+after 24 hours or beyond the newest 1,000. A turn interrupted before its stop
+hook can leave an incomplete trace. Retries can repeat records when a collector
+acknowledgment is lost.
+
+To troubleshoot delivery, run `systemctl --user start agy-otel.service` and
+inspect `journalctl --user -u agy-otel.service`. To undo the installation,
+disable and stop `agy-otel.timer`, remove only the `agent-otel` entry from the
+hooks file, and remove the installed sender and both `agy-otel` unit files.
+Run `systemctl --user daemon-reload` after removing the units.
+
 ### Proxied or wrapped agents
 
 Agents that reach models through the AI gateway or the policy proxy
