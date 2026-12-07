@@ -1,0 +1,35 @@
+---
+- name: Ensure Python is installed for the telemetry client
+  ansible.builtin.apt:
+    name: python3
+    state: present
+
+- name: Create the telemetry client libexec directory
+  ansible.builtin.file:
+    path: /usr/local/libexec/agent-otel
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the shared telemetry client and smoke test
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/{{ item }}"
+    dest: "/usr/local/libexec/agent-otel/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - agy-otel.py
+    - otel-smoke.py
+
+- name: Install telemetry launchers
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - agent-otel
+    - agent-otel-smoke

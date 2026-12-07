@@ -1,0 +1,3 @@
+#!/bin/sh
+export AGENT_OTEL_ENTRYPOINT=/usr/local/bin/agent-otel
+exec /usr/bin/python3 /usr/local/libexec/agent-otel/agy-otel.py "$@"

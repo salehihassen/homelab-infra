@@ -305,7 +305,9 @@ agent-otel install  # if this account uses agy
 Configuration writes `endpoint` and `host` in the existing XDG
 `agent-otel` directory and reuses an existing writer. Process launchers can
 run `agent-otel run -- <command>` after applying the harness's existing
-capture settings. Codex's explicit exporter URLs and Claude's settings overlay
+capture settings. A packaged agy install references the profile or system
+launcher so the hook and sender follow package upgrades. Run the install from
+the installed command on `PATH` for that behavior. Codex's explicit exporter URLs and Claude's settings overlay
 must point to the same collector. Existing agy-only endpoint and host overrides
 take precedence for agy. Check for those overrides when migrating to a common
 destination.
