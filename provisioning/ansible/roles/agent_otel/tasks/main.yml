@@ -1,0 +1,21 @@
+---
+- name: Ensure Python is installed for the telemetry client
+  ansible.builtin.apt:
+    name: python3
+    state: present
+
+- name: Install the shared telemetry client
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/agy-otel.py"
+    dest: /usr/local/bin/agent-otel
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the shared telemetry smoke test
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/otel-smoke.py"
+    dest: /usr/local/bin/agent-otel-smoke
+    owner: root
+    group: root
+    mode: "0755"

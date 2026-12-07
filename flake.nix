@@ -84,7 +84,11 @@
       nixosConfigurations = nixpkgs.lib.mapAttrs (_: mkNode) site.hosts;
       # `just k3s-vars <alias>` reads ubuntuHosts.<alias>.k3s.ansibleVars.
       ubuntuHosts = nixpkgs.lib.mapAttrs (_: mkUbuntuHost) (site.ubuntuHosts or { });
-      packages.x86_64-linux.installer-iso = installer.config.system.build.isoImage;
+      packages = nixpkgs.lib.recursiveUpdate
+        (forAll (pkgs: {
+          agent-otel = pkgs.callPackage ./provisioning/nixos/agent-otel-package.nix { };
+        }))
+        { x86_64-linux.installer-iso = installer.config.system.build.isoImage; };
 
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {

@@ -56,7 +56,9 @@ def post(endpoint, path, body, auth):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host-name", default=socket.gethostname())
+    parser.add_argument("--host-name", default=next((value.removeprefix("host.name=")
+                       for value in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", "").split(",")
+                       if value.startswith("host.name=")), socket.gethostname()))
     args = parser.parse_args()
 
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
