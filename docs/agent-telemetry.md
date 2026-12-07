@@ -1,9 +1,9 @@
 # Agent telemetry
 
-Coding agents (Claude Code, Codex, pi) and scheduled agent scripts on any
+Coding agents (Claude Code, Codex, pi, agy) and scheduled agent scripts on any
 tailnet machine send OpenTelemetry (OTLP) to the observability stack. You can
-see what each agent did: prompts, responses, tool calls with arguments and
-output, model, tokens, cost and errors.
+see the details each agent emits, from tool names and outcomes to prompts,
+responses, tokens and cost.
 
 ```
 agents on any tailnet machine ─HTTPS─► Caddy  OTEL_DOMAIN
@@ -74,6 +74,7 @@ What each agent sends:
 | Claude Code | prompt per interaction; model calls with tokens; tool calls with input and output (assistant text is in Loki only) | everything, including assistant responses and cost per request | cost, tokens, sessions, active time, lines changed |
 | Codex | turns, model calls, tool calls by name; no content (Codex keeps content out of spans) | everything: prompts, tool arguments and output, responses | API requests, durations, tool calls |
 | pi (`pi-otel`) | full GenAI trees: messages, tool arguments and results, tokens | lifecycle events | GenAI token and duration histograms, cost |
+| agy | turn and invocation intervals, tool completions | session starts and turn stops | None |
 | Scripts | whatever they emit; use `gen_ai.*` or `langfuse.*` attributes for rich views | log records | any OTLP metric |
 
 Prometheus series from agents are per process, and Claude Code's are also per
@@ -170,6 +171,64 @@ bash agent-archive-sync.sh --target <user>@<collector> --host-label <machine> --
 
 On the collector host itself, the session directories are backed up in place
 through the untracked `backup/host.local.yaml`, so no sync is needed.
+
+### Antigravity CLI (`agy`)
+
+Run one command as the account that runs `agy` on Tailnet Linux with Python 3
+and a systemd user manager:
+
+```bash
+python3 scripts/agy-otel.py install --endpoint https://otel.<zone>
+```
+
+For NixOS or another system using a uv-managed Python, invoke that interpreter
+directly:
+
+```bash
+"$(uv python find --managed-python)" scripts/agy-otel.py install --endpoint https://otel.<zone>
+```
+
+The installer saves the interpreter's absolute path in both the hook and the
+timer's service. Rerun the installer after replacing that Python. Prefer a
+persistent profile or uv installation over a temporary Nix shell whose
+interpreter may be garbage-collected. When Python's default CA file is
+missing, the sender also loads the OS CA bundle if present.
+
+Use the HTTPS base URL without a signal path. Omit `--endpoint` to use an
+URL saved by a previous agy install. The installer reuses the machine's writer from
+`~/.config/agent-otel/credentials` or prompts privately for its `name:password`
+on first install. Supply `--host-label <machine>` when the observability source
+label differs from the hostname. Rerun the same command from an updated checkout
+to upgrade.
+
+The installer checks both OTLP paths, installs the sender, enables its timer,
+and merges the `agent-otel` hook into `~/.gemini/config/hooks.json`. The hook
+file must be writable. The sender follows `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME` when set. Start or resume a conversation in a new CLI process. In Langfuse, filter by `harness:agy` and the source host under **User**.
+Each completed turn is a trace under the conversation ID, with invocation
+intervals and tool-completion observations. In Loki, query
+`{service_name="agy", host_name="<machine>"}` for session starts and turn stops. The Grafana **Agents** dashboard does not
+currently include agy.
+
+The hooks send model labels, tool names, timing, and outcomes. Invocation
+intervals can include tool execution, and tool observations record completion
+time. Prompt and response contents, tool arguments and results, tokens, cost,
+and historical conversations are outside this integration. Completed records
+queue in `~/.local/state/agy-otel/queue.sqlite3`. The worker attempts delivery
+every 30 seconds while the systemd user manager runs and prunes queued records
+after 24 hours or beyond the newest 1,000. A turn interrupted before its stop
+hook can lose that turn’s trace. Permanently rejected records are logged and
+discarded so newer telemetry can proceed. Retries can repeat records when a
+collector acknowledgment is lost.
+
+To troubleshoot delivery, run `systemctl --user start agy-otel.service` and
+inspect `journalctl --user -u agy-otel.service`. To undo the installation,
+disable and stop `agy-otel.timer`, remove only the `agent-otel` entry from the
+hooks file, and remove the installed sender and both `agy-otel` unit files.
+Run `systemctl --user daemon-reload` after removing the units. To remove agy’s
+saved settings and queued telemetry, delete `agy-endpoint` and `agy-host` from
+the agent telemetry config directory and remove the `agy-otel` state directory.
+Keep the shared writer credential for other agents.
 
 ### Proxied or wrapped agents
 
