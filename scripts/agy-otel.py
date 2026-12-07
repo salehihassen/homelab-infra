@@ -1,25 +1,15 @@
 #!/usr/bin/env python3
 """Export Antigravity CLI lifecycle metadata via OTLP/HTTP."""
 import argparse
-import base64
 from contextlib import closing
-import getpass
 import json
 import os
 from pathlib import Path
-import re
 import secrets
-import shlex
 import socket
 import sqlite3
-import subprocess
 import sys
-import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import warnings
 from uuid import UUID
 
 def xdg_home(variable, default):
@@ -152,17 +142,21 @@ class RejectedTelemetry(ValueError):
     pass
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, *args, **kwargs):
-        return None
-
-
 def configured_endpoint():
     override = CONFIG / "agy-endpoint"
     return (override if override.exists() else CONFIG / "endpoint").read_text().strip()
 
 
 def sender(endpoint, credential):
+    import base64
+    import ssl
+    import urllib.parse
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, request, *args, **kwargs):
+            return None
+
     endpoint = endpoint.rstrip("/")
     url = urllib.parse.urlsplit(endpoint)
     if url.scheme != "https" or not url.hostname or url.path or url.username or url.query or url.fragment:
@@ -172,7 +166,16 @@ def sender(endpoint, credential):
         raise ConfigError("configure an OTLP writer credential")
     auth = "Basic " + base64.b64encode(credential).decode()
     # Keep Tailnet ingress direct and never forward Basic auth on redirects.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    context = ssl.create_default_context()
+    # Managed Python may point OpenSSL at a CA file absent on the host.
+    paths = ssl.get_default_verify_paths()
+    system_bundle = Path("/etc/ssl/certs/ca-certificates.crt")
+    if not paths.cafile and not os.environ.get(paths.openssl_cafile_env) and system_bundle.is_file():
+        context.load_verify_locations(cafile=str(system_bundle))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), NoRedirect(),
+        urllib.request.HTTPSHandler(context=context),
+    )
 
     def send(signal, data):
         request = urllib.request.Request(
@@ -189,7 +192,8 @@ def sender(endpoint, credential):
 
 
 def drain():
-    send = sender(configured_endpoint(), (CONFIG / "credentials").read_bytes().strip())
+    import urllib.error
+
     cutoff = time.time_ns() - DAY
     deadline = time.monotonic() + 40
     with closing(database()) as db:
@@ -197,6 +201,7 @@ def drain():
             db.execute("DELETE FROM turns WHERE started < ?", (cutoff,))
             db.execute("DELETE FROM outbox WHERE created < ?", (cutoff,))
             db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
+        send = sender(configured_endpoint(), (CONFIG / "credentials").read_bytes().strip())
         rows = db.execute("SELECT id, signal, data FROM outbox ORDER BY id LIMIT 100").fetchall()
         for row_id, signal, data in rows:
             if time.monotonic() >= deadline:
@@ -214,6 +219,8 @@ def drain():
 
 
 def editable_hooks():
+    import tempfile
+
     hooks = (Path.home() / ".gemini/config/hooks.json").resolve()
     if hooks.is_relative_to("/nix/store"):
         raise ConfigError("hooks.json is managed by Nix; configure it in its owning source")
@@ -229,8 +236,18 @@ def editable_hooks():
 
 
 def install(endpoint, host_label):
+    import getpass
+    import re
+    import shlex
+    import subprocess
+    import warnings
+
     if host_label is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", host_label):
         raise ConfigError("host label must use only letters, numbers, dots, underscores or hyphens")
+    interpreter = Path(os.path.abspath(sys.executable))
+    if interpreter.is_relative_to("/nix/store"):
+        print("Python points into the Nix store. Rerun the installer before garbage-collecting "
+              "this interpreter, or use a persistent profile or uv-managed Python.", file=sys.stderr)
     hooks, config = editable_hooks()
     endpoint = endpoint or configured_endpoint()
     credentials = CONFIG / "credentials"
@@ -253,7 +270,6 @@ def install(endpoint, host_label):
     atomic_write(CONFIG / "agy-endpoint", endpoint.rstrip("/") + "\n")
     if host_label:
         atomic_write(CONFIG / "agy-host", host_label + "\n")
-    interpreter = Path(os.path.abspath(sys.executable))
     env = {"XDG_CONFIG_HOME": str(CONFIG_HOME), "XDG_STATE_HOME": str(STATE.parent)}
     shell_env = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
     command = f'{shell_env} {shlex.quote(str(interpreter))} "$HOME/.local/lib/agy-otel/agy-otel.py" hook'
@@ -295,11 +311,13 @@ AccuracySec=5s
 WantedBy=timers.target
 """)
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    atomic_write(hooks, json.dumps(config, indent=2) + "\n")
     subprocess.run(["systemctl", "--user", "enable", "--now", "agy-otel.timer"], check=True)
+    atomic_write(hooks, json.dumps(config, indent=2) + "\n")
 
 
 def atomic_write(path, data):
+    import tempfile
+
     temporary = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
     temp_path = Path(temporary.name)
     try:
@@ -327,6 +345,10 @@ def main():
             pass
         print("{}")
         return
+    import getpass
+    import subprocess
+    import urllib.error
+
     try:
         if args.action == "install":
             install(args.endpoint, args.host_label)

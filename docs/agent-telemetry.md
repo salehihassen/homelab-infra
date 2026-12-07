@@ -189,11 +189,13 @@ directly:
 ```
 
 The installer saves the interpreter's absolute path in both the hook and the
-timer's service. Rerun the installer after replacing or removing that Python.
+timer's service. Rerun the installer after replacing that Python. Prefer a
+persistent profile or uv installation over a temporary Nix shell whose
+interpreter may be garbage-collected. When Python's default CA file is
+missing, the sender also loads the OS CA bundle if present.
 
 Use the HTTPS base URL without a signal path. Omit `--endpoint` to use an
-URL saved by a previous agy install or in the shared `endpoint` file. The
-installer reuses the machine's writer from
+URL saved by a previous agy install. The installer reuses the machine's writer from
 `~/.config/agent-otel/credentials` or prompts privately for its `name:password`
 on first install. Supply `--host-label <machine>` when the observability source
 label differs from the hostname. Rerun the same command from an updated checkout
