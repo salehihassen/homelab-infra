@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export Antigravity CLI lifecycle metadata via OTLP/HTTP."""
+"""Configure agent OTLP transport and export Antigravity lifecycle metadata."""
 import argparse
 from contextlib import closing
 import json
@@ -43,8 +43,7 @@ def attrs(values):
 
 
 def resource():
-    label = CONFIG / "agy-host"
-    host = (label.read_text().strip() if label.exists() else "") or socket.gethostname()
+    host = configured_host("agy-host")
     return {"attributes": attrs({"service.name": "agy", "host.name": host, "harness": "agy"})}
 
 
@@ -142,20 +141,84 @@ class RejectedTelemetry(ValueError):
     pass
 
 
-def configured_endpoint():
-    override = CONFIG / "agy-endpoint"
-    return (override if override.exists() else CONFIG / "endpoint").read_text().strip()
+def saved_value(*names):
+    for name in names:
+        path = CONFIG / name
+        value = path.read_text().strip() if path.exists() else ""
+        if value:
+            return value
+    return ""
 
 
-def sender(endpoint, credential):
+def configured_host(override=None):
+    return saved_value(*([override, "host"] if override else ["host"])) or socket.gethostname()
+
+
+def configured_endpoint(override=None):
+    value = saved_value(*([override, "endpoint"] if override else ["endpoint"]))
+    if not value:
+        raise ConfigError("no OTLP endpoint saved; run configure with --endpoint")
+    return value
+
+
+def writer():
+    import getpass
+    import warnings
+
+    credentials = CONFIG / "credentials"
+    if credentials.exists():
+        return credentials.read_bytes().strip()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass("OTLP writer (name:password): ").strip().encode()
+
+
+def preflight(endpoint, credential, signals=("logs", "traces", "metrics")):
+    send = sender(endpoint, credential)
+    for signal in signals:
+        send(signal, "{}")
+
+
+def configure(endpoint, host_label):
+    endpoint = endpoint or configured_endpoint()
+    credential = writer()
+    preflight(endpoint, credential)
+    CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
+    credentials = CONFIG / "credentials"
+    if not credentials.exists():
+        atomic_write(credentials, credential.decode())
+    atomic_write(CONFIG / "endpoint", endpoint.rstrip("/") + "\n")
+    if host_label:
+        atomic_write(CONFIG / "host", host_label + "\n")
+    if saved_value("agy-endpoint", "agy-host"):
+        print("Existing agy-endpoint or agy-host overrides still apply to agy.", file=sys.stderr)
+
+
+def run(command):
     import base64
-    import ssl
-    import urllib.parse
-    import urllib.request
 
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, request, *args, **kwargs):
-            return None
+    endpoint = configured_endpoint()
+    credential = (CONFIG / "credentials").read_bytes().strip()
+    endpoint = validate_transport(endpoint, credential)
+    header = base64.b64encode(credential).decode()
+    for signal in ("TRACES", "LOGS", "METRICS"):
+        for setting in ("ENDPOINT", "HEADERS", "PROTOCOL"):
+            os.environ.pop(f"OTEL_EXPORTER_OTLP_{signal}_{setting}", None)
+    os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint
+    os.environ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"
+    os.environ["OTEL_CREDENTIALS_FILE"] = str(CONFIG / "credentials")
+    os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = "Authorization=Basic%20" + header
+    attributes = os.environ.get("OTEL_RESOURCE_ATTRIBUTES", "").split(",")
+    inherited_host = next((value.removeprefix("host.name=") for value in attributes
+                           if value.startswith("host.name=") and value != "host.name="), "")
+    host = saved_value("host") or inherited_host or socket.gethostname()
+    attributes = [value for value in attributes if value and not value.startswith("host.name=")]
+    os.environ["OTEL_RESOURCE_ATTRIBUTES"] = ",".join([*attributes, "host.name=" + host])
+    os.execvp(command[0], command)
+
+
+def validate_transport(endpoint, credential):
+    import urllib.parse
 
     endpoint = endpoint.rstrip("/")
     url = urllib.parse.urlsplit(endpoint)
@@ -164,6 +227,19 @@ def sender(endpoint, credential):
     user, _, password = credential.partition(b":")
     if not user or not password:
         raise ConfigError("configure an OTLP writer credential")
+    return endpoint
+
+
+def sender(endpoint, credential):
+    import base64
+    import ssl
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, request, *args, **kwargs):
+            return None
+
+    endpoint = validate_transport(endpoint, credential)
     auth = "Basic " + base64.b64encode(credential).decode()
     # Keep Tailnet ingress direct and never forward Basic auth on redirects.
     context = ssl.create_default_context()
@@ -187,6 +263,7 @@ def sender(endpoint, credential):
             if any(int(value) for key, value in (result.get("partialSuccess") or {}).items()
                    if key.startswith("rejected")):
                 raise RejectedTelemetry("collector reported partial rejection")
+            return response.status, json.dumps(result)
 
     return send
 
@@ -201,7 +278,7 @@ def drain():
             db.execute("DELETE FROM turns WHERE started < ?", (cutoff,))
             db.execute("DELETE FROM outbox WHERE created < ?", (cutoff,))
             db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
-        send = sender(configured_endpoint(), (CONFIG / "credentials").read_bytes().strip())
+        send = sender(configured_endpoint("agy-endpoint"), (CONFIG / "credentials").read_bytes().strip())
         rows = db.execute("SELECT id, signal, data FROM outbox ORDER BY id LIMIT 100").fetchall()
         for row_id, signal, data in rows:
             if time.monotonic() >= deadline:
@@ -236,56 +313,49 @@ def editable_hooks():
 
 
 def install(endpoint, host_label):
-    import getpass
-    import re
+    explicit_endpoint = endpoint is not None
     import shlex
     import subprocess
-    import warnings
 
-    if host_label is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", host_label):
-        raise ConfigError("host label must use only letters, numbers, dots, underscores or hyphens")
     interpreter = Path(os.path.abspath(sys.executable))
-    if interpreter.is_relative_to("/nix/store"):
+    entrypoint = Path(os.environ.get("AGENT_OTEL_ENTRYPOINT", ""))
+    packaged = entrypoint.is_absolute() and not entrypoint.is_relative_to("/nix/store") and entrypoint.is_file()
+    if not packaged and interpreter.is_relative_to("/nix/store"):
         print("Python points into the Nix store. Rerun the installer before garbage-collecting "
               "this interpreter, or use a persistent profile or uv-managed Python.", file=sys.stderr)
     hooks, config = editable_hooks()
-    endpoint = endpoint or configured_endpoint()
+    endpoint = endpoint or configured_endpoint("agy-endpoint")
     credentials = CONFIG / "credentials"
-    new_writer = not credentials.exists()
-    if new_writer:
-        # Refuse getpass's echoed fallback when a private terminal is unavailable.
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            credential = getpass.getpass("OTLP writer (name:password): ").strip().encode()
-    else:
-        credential = credentials.read_bytes().strip()
-    send = sender(endpoint, credential)
-    for signal in ("logs", "traces"):
-        send(signal, "{}")
+    credential = writer()
+    preflight(endpoint, credential, ("logs", "traces"))
     subprocess.run(["systemctl", "--user", "show-environment"],
                    stdout=subprocess.DEVNULL, check=True)
     CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if new_writer:
+    if not credentials.exists():
         atomic_write(credentials, credential.decode())
-    atomic_write(CONFIG / "agy-endpoint", endpoint.rstrip("/") + "\n")
+    if explicit_endpoint:
+        atomic_write(CONFIG / "agy-endpoint", endpoint.rstrip("/") + "\n")
     if host_label:
         atomic_write(CONFIG / "agy-host", host_label + "\n")
     env = {"XDG_CONFIG_HOME": str(CONFIG_HOME), "XDG_STATE_HOME": str(STATE.parent)}
     shell_env = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-    command = f'{shell_env} {shlex.quote(str(interpreter))} "$HOME/.local/lib/agy-otel/agy-otel.py" hook'
+    program = Path.home() / ".local/lib/agy-otel/agy-otel.py"
+    invocation = [str(entrypoint)] if packaged else [str(interpreter), str(program)]
+    command = f"{shell_env} {shlex.join(invocation)} hook"
     handler = {"type": "command", "command": command, "timeout": 2}
     config["agent-otel"] = {
         event: [{"matcher": "*", "hooks": [handler]}] if event.endswith("ToolUse") else [handler]
         for event in EVENTS
     }
-    program = Path.home() / ".local/lib/agy-otel/agy-otel.py"
-    program.parent.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).read_text()
-    atomic_write(program, source)
+    if not packaged:
+        program.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(program, Path(__file__).read_text())
     units = CONFIG_HOME / "systemd/user"
     units.mkdir(parents=True, exist_ok=True)
     # Quote the executable for systemd and escape its specifier expansion.
-    executable = json.dumps(str(interpreter).replace("%", "%%"), ensure_ascii=False)
+    executable = " ".join(
+        json.dumps(argument.replace("%", "%%"), ensure_ascii=False) for argument in invocation
+    )
     service_env = "\n".join(
         "Environment=" + json.dumps(f"{key}={value}".replace("%", "%%"), ensure_ascii=False)
         for key, value in env.items()
@@ -296,7 +366,7 @@ Description=Forward Antigravity CLI telemetry
 [Service]
 Type=oneshot
 {service_env}
-ExecStart={executable} "%h/.local/lib/agy-otel/agy-otel.py" drain
+ExecStart=:{executable} drain
 TimeoutStartSec=55
 """)
     atomic_write(units / "agy-otel.timer", """[Unit]
@@ -329,14 +399,28 @@ def atomic_write(path, data):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Run with OTLP transport: %(prog)s run -- COMMAND [ARG ...]")
+    # Split at -- so the downstream command owns all of its own flags.
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["run"]:
+        if arguments[1:2] != ["--"] or len(arguments) < 3:
+            parser.error("expected run -- COMMAND [ARG ...]")
+        try:
+            run(arguments[2:])
+        except (OSError, ConfigError, ValueError) as error:
+            sys.exit(f"agent telemetry run failed: {error}")
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("hook", "drain", "install"))
-    parser.add_argument("--endpoint", help="HTTPS OTLP base URL for agy")
+    parser.add_argument("action", choices=("hook", "drain", "install", "configure"))
+    parser.add_argument("--endpoint", help="HTTPS OTLP base URL")
     parser.add_argument("--host-label", help="source label, defaults to the machine hostname")
     args = parser.parse_args()
-    if args.action != "install" and (args.endpoint or args.host_label):
-        parser.error("--endpoint and --host-label apply only to install")
+    if args.action not in ("install", "configure") and (args.endpoint or args.host_label):
+        parser.error("--endpoint and --host-label apply only to install and configure")
+    if args.host_label is not None:
+        import re
+
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", args.host_label):
+            parser.error("host label must use only letters, numbers, dots, underscores or hyphens")
     if args.action == "hook":
         try:
             record(json.load(sys.stdin))
@@ -352,10 +436,12 @@ def main():
     try:
         if args.action == "install":
             install(args.endpoint, args.host_label)
+        elif args.action == "configure":
+            configure(args.endpoint, args.host_label)
         else:
             drain()
     except FileNotFoundError as error:
-        sys.exit(f"agy telemetry {args.action}: missing {error.filename}")
+        sys.exit(f"agent telemetry {args.action}: missing {error.filename}")
     except (OSError, sqlite3.Error, ValueError, subprocess.CalledProcessError,
             EOFError, getpass.GetPassWarning) as error:
         detail = type(error).__name__
@@ -367,7 +453,7 @@ def main():
             detail = str(error)
         elif isinstance(error, OSError) and error.strerror:
             detail = error.strerror
-        sys.exit(f"agy telemetry {args.action} failed: {detail}")
+        sys.exit(f"agent telemetry {args.action} failed: {detail}")
 
 
 if __name__ == "__main__":

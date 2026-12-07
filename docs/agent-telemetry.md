@@ -286,3 +286,34 @@ and `pi -p "..."`, and look for its session in Langfuse.
 - **Codex trace noise:** Alloy keeps only Codex's turn, model-call and tool
   spans (`otelcol.processor.filter.codex_noise`). Widen its allowlist if you
   need more detail.
+
+## Shared client for Linux provisioning
+
+Ubuntu provisioning installs `agent-otel` and `agent-otel-smoke` with Ansible.
+Homelab NixOS nodes install the same commands from the flake. External NixOS
+configurations can pin this repository and call
+`provisioning/nixos/agent-otel-package.nix` with their own package set.
+
+Run as the account that launches the agents:
+
+```bash
+agent-otel configure --endpoint https://otel.<zone> --host-label <machine>
+agent-otel run -- agent-otel-smoke
+agent-otel install  # if this account uses agy
+```
+
+Configuration writes `endpoint` and `host` in the existing XDG
+`agent-otel` directory and reuses an existing writer. Process launchers can
+run `agent-otel run -- <command>` after applying the harness's existing
+capture settings. A packaged agy install references the profile or system
+launcher so the hook and sender follow package upgrades. Run the install from
+the installed command on `PATH` for that behavior. Codex's explicit exporter URLs and Claude's settings overlay
+must point to the same collector. Existing agy-only endpoint and host overrides
+take precedence for agy. Check for those overrides when migrating to a common
+destination.
+
+For a fresh Codex, Claude Code, or Pi setup, use the existing client bootstrap
+above to install their exporter settings and extension. The shared client
+supplies transport for configured harnesses. It preserves capture flags
+provided by the launcher and leaves stock launches under the launcher's
+control.

@@ -102,6 +102,7 @@ in
     services.smartd.enable = lib.mkDefault true;
 
     environment.systemPackages = with pkgs; [
+      (callPackage ../agent-otel-package.nix { })
       clevis
       cryptsetup
       jose

@@ -16,7 +16,6 @@ Check results: Langfuse session `otel-smoke-<timestamp>`, Loki
 """
 
 import argparse
-import base64
 import json
 import os
 from pathlib import Path
@@ -24,7 +23,7 @@ import secrets
 import socket
 import sys
 import time
-import urllib.request
+import runpy
 
 # Fake secrets in real formats: none of these is a working credential.
 FAKE_SECRETS = {
@@ -46,17 +45,11 @@ def attr(key, value):
     return {"key": key, "value": {"stringValue": str(value)}}
 
 
-def post(endpoint, path, body, auth):
-    request = urllib.request.Request(
-        endpoint.rstrip("/") + path, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "Authorization": auth})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.status, response.read().decode()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host-name", default=socket.gethostname())
+    parser.add_argument("--host-name", default=next((value.removeprefix("host.name=")
+                       for value in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", "").split(",")
+                       if value.startswith("host.name=") and value != "host.name="), socket.gethostname()))
     args = parser.parse_args()
 
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
@@ -64,7 +57,8 @@ def main():
         os.environ.get("OTEL_CREDENTIALS_FILE", "~/.config/agent-otel/credentials")))
     if not endpoint or not credentials.is_file():
         sys.exit("Set OTEL_EXPORTER_OTLP_ENDPOINT and provide OTEL_CREDENTIALS_FILE")
-    auth = "Basic " + base64.b64encode(credentials.read_text().strip().encode()).decode()
+    client = runpy.run_path(str(Path(__file__).with_name("agy-otel.py")))
+    send = client["sender"](endpoint, credentials.read_bytes().strip())
 
     session = f"otel-smoke-{time.strftime('%Y%m%dT%H%M%S')}"
     trace_id = secrets.token_hex(16)
@@ -142,7 +136,7 @@ def main():
     ]}]}]}
 
     for path, body in (("/v1/traces", traces), ("/v1/logs", logs), ("/v1/metrics", metrics)):
-        status, text = post(endpoint, path, body, auth)
+        status, text = send(path.rsplit("/", 1)[-1], json.dumps(body))
         print(f"{path}: HTTP {status} {text}")
     print(f"session={session} trace_id={trace_id} host={args.host_name}")
 

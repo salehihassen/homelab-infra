@@ -8,6 +8,7 @@
     - base
     - ssh
     - tailscale
+    - agent_otel
 
 - name: Compose hosts
   hosts: compose_hosts
