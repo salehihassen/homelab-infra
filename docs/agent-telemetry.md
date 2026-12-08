@@ -74,7 +74,7 @@ What each agent sends:
 | Claude Code | prompt per interaction; model calls with tokens; tool calls with input and output (assistant text is in Loki only) | everything, including assistant responses and cost per request | cost, tokens, sessions, active time, lines changed |
 | Codex | turns, model calls, tool calls by name; no content (Codex keeps content out of spans) | everything: prompts, tool arguments and output, responses | API requests, durations, tool calls |
 | pi (`pi-otel`) | full GenAI trees: messages, tool arguments and results, tokens | lifecycle events | GenAI token and duration histograms, cost |
-| agy | turn and invocation intervals, tool completions | session starts and turn stops | None |
+| agy | turn and invocation intervals, tool completions, optional prompt/reply and tool content | session starts and turn stops | None |
 | Scripts | whatever they emit; use `gen_ai.*` or `langfuse.*` attributes for rich views | log records | any OTLP metric |
 
 Prometheus series from agents are per process, and Claude Code's are also per
@@ -216,11 +216,14 @@ time. To also capture prompts, final replies, tool arguments and tool results
 in Langfuse, install with `agent-otel install --capture-content` or append
 `--capture-content` to the Python install command above. The option applies
 to new turns and uses the CLI's local transcript when the turn can be matched
-unambiguously. It skips system messages and thinking, caps each field at 8,192
+unambiguously. Content traces wait at least 15 seconds for the transcript to
+settle. It skips system messages and thinking, caps each field at 8,192
 characters, and captures content for up to 32 tools per turn. Tool arguments
-can be queued locally before collector redaction. Loki continues receiving
+can be queued locally. Content reaches the existing collector before redaction,
+which covers common secret formats. Loki continues receiving
 lifecycle metadata. Rerun install without the flag to revert to metadata-only
-capture. Completed records
+capture for future turns. Already queued turns retain their original capture
+setting. Completed records
 queue in `~/.local/state/agy-otel/queue.sqlite3`. The worker attempts delivery
 every 30 seconds while the systemd user manager runs and prunes queued records
 after 24 hours or beyond the newest 1,000. A turn interrupted before its stop

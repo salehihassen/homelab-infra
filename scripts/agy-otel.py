@@ -23,6 +23,8 @@ STATE = xdg_home("XDG_STATE_HOME", ".local/state") / "agy-otel"
 DAY = 86400 * 10**9
 CONTENT_LIMIT = 8192
 TOOL_CONTENT_LIMIT = 32
+CONTENT_SETTLE_NS = 15 * 10**9
+TRANSCRIPT_READ_LIMIT = 2 * 1024 * 1024
 EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "PostToolUse", "Stop")
 
 
@@ -282,22 +284,27 @@ def sender(endpoint, credential):
 
 def add_transcript_content(payload, session):
     from datetime import datetime
+    from stat import S_ISREG
 
     spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     root = spans[0]
     started = int(root["startTimeUnixNano"]) // 10**9
     stopped = int(root["endTimeUnixNano"]) // 10**9
     brain = (Path.home() / ".gemini/antigravity-cli/brain").resolve()
-    transcript = (brain / str(UUID(session)) / ".system_generated/logs/transcript.jsonl").resolve()
-    if not transcript.is_relative_to(brain):
+    transcript = brain / str(UUID(session)) / ".system_generated/logs/transcript.jsonl"
+    if transcript.resolve() != transcript:
         return
     try:
-        with transcript.open("rb") as handle:
-            size = handle.seek(0, 2)
-            handle.seek(max(0, size - 2 * 1024 * 1024))
-            if size > 2 * 1024 * 1024:
-                handle.readline()
-            lines = handle.read(2 * 1024 * 1024).splitlines()
+        fd = os.open(transcript, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not S_ISREG(info.st_mode):
+                return
+            offset = max(0, info.st_size - TRANSCRIPT_READ_LIMIT)
+            handle.seek(offset)
+            lines = handle.read(TRANSCRIPT_READ_LIMIT).splitlines()
+            if offset:
+                lines = lines[1:]
     except OSError:
         return
 
@@ -305,10 +312,10 @@ def add_transcript_content(payload, session):
     for line in lines:
         try:
             step = json.loads(line)
-            created = int(datetime.fromisoformat(step["created_at"]).timestamp())
+            created = int(datetime.fromisoformat(step["created_at"].replace("Z", "+00:00")).timestamp())
             if started - 10 <= created <= stopped:
                 rows.append((step, created))
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             continue
     prompts = [i for i, (step, created) in enumerate(rows)
                if step.get("type") == "USER_INPUT" and step.get("source") == "USER_EXPLICIT"
@@ -345,7 +352,8 @@ def add_transcript_content(payload, session):
 def drain():
     import urllib.error
 
-    cutoff = time.time_ns() - DAY
+    now = time.time_ns()
+    cutoff = now - DAY
     deadline = time.monotonic() + 40
     with closing(database()) as db:
         with db:
@@ -353,8 +361,8 @@ def drain():
             db.execute("DELETE FROM outbox WHERE created < ?", (cutoff,))
             db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
         send = sender(configured_endpoint("agy-endpoint"), (CONFIG / "credentials").read_bytes().strip())
-        rows = db.execute("SELECT id, signal, data FROM outbox ORDER BY id LIMIT 100").fetchall()
-        for row_id, signal, data in rows:
+        rows = db.execute("SELECT id, created, signal, data FROM outbox ORDER BY id LIMIT 100").fetchall()
+        for row_id, created, signal, data in rows:
             if time.monotonic() >= deadline:
                 break
             try:
@@ -362,7 +370,12 @@ def drain():
                     payload = json.loads(data)
                     session = payload.pop("_agy_content_session", None)
                     if session:
-                        add_transcript_content(payload, session)
+                        if now - created < CONTENT_SETTLE_NS:
+                            continue
+                        try:
+                            add_transcript_content(payload, session)
+                        except Exception:
+                            print(f"Skipping transcript enrichment for trace row {row_id}", file=sys.stderr)
                         data = json.dumps(payload)
                 send(signal, data)
             except RejectedTelemetry:
@@ -499,7 +512,7 @@ def main():
                         help="include agy prompts, replies and tool content in Langfuse")
     args = parser.parse_args()
     if args.capture_content and args.action not in ("install", "hook"):
-        parser.error("--capture-content applies only to install")
+        parser.error("--capture-content applies only to install and hook")
     if args.action not in ("install", "configure") and (args.endpoint or args.host_label):
         parser.error("--endpoint and --host-label apply only to install and configure")
     if args.host_label is not None:

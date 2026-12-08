@@ -1,3 +1,4 @@
+from contextlib import closing
 import importlib.util
 import json
 import os
@@ -96,3 +97,25 @@ print(json.dumps([
             "langfuse.observation.output": "current reply",
         }))
         self.assertEqual(tool["attributes"][-1], client.attrs({"langfuse.observation.output": "tool result"})[0])
+
+    def test_drain_defers_content_but_sends_lifecycle_logs(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        now = 60 * 10**9
+        with patch.object(client.time, "time_ns", return_value=now):
+            client.record({"conversationId": session, "hookEventName": "PreInvocation"}, True)
+            client.record({"conversationId": session, "hookEventName": "Stop"}, True)
+        with patch.object(client, "sender") as sender, \
+             patch.object(client.time, "time_ns", return_value=now), \
+             patch.object(client, "add_transcript_content", side_effect=RecursionError) as enrich:
+            send = sender.return_value
+            client.drain()
+            self.assertEqual([call.args[0] for call in send.call_args_list], ["logs"])
+            enrich.assert_not_called()
+            client.time.time_ns.return_value += client.CONTENT_SETTLE_NS
+            client.drain()
+        enrich.assert_called_once()
+        signal, encoded = send.call_args.args
+        self.assertEqual(signal, "traces")
+        self.assertNotIn("_agy_content_session", json.loads(encoded))
+        with closing(client.database()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM outbox").fetchone(), (0,))
