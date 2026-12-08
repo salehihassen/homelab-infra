@@ -215,15 +215,19 @@ intervals can include tool execution, and tool observations record completion
 time. To also capture prompts, final replies, tool arguments and tool results
 in Langfuse, install with `agent-otel install --capture-content` or append
 `--capture-content` to the Python install command above. The option applies
-to new turns and uses the CLI's local transcript when the turn can be matched
-unambiguously. Content traces wait at least 15 seconds for the transcript to
+to new Antigravity CLI turns and matches the prompt by its transcript step
+number. The global hook still records lifecycle metadata for other launchers.
+Set `AGY_OTEL_CAPTURE_CONTENT=0` for a metadata-only CLI process. Content traces wait at least 15 seconds for the transcript to
 settle. It skips system messages and thinking, caps each field at 8,192
-characters, and captures content for up to 32 tools per turn. Tool arguments
+characters, and captures content for up to 32 tools per turn. The compact
+transcript may already truncate fields. If the turn falls outside the last
+2 MiB of its transcript before delivery, transcript enrichment is skipped.
+Tokens, cost, and historical turns stay outside this integration. Tool arguments
 can be queued locally. Content reaches the existing collector before redaction,
 which covers common secret formats. Loki continues receiving
 lifecycle metadata. Rerun install without the flag to revert to metadata-only
 capture for future turns. Already queued turns retain their original capture
-setting. Completed records
+setting. Keep the flag when upgrading an opted-in installation. Completed records
 queue in `~/.local/state/agy-otel/queue.sqlite3`. The worker attempts delivery
 every 30 seconds while the systemd user manager runs and prunes queued records
 after 24 hours or beyond the newest 1,000. A turn interrupted before its stop

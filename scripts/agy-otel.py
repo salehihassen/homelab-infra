@@ -38,6 +38,11 @@ def database():
         CREATE TABLE IF NOT EXISTS outbox (
             id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, signal TEXT, data TEXT
         );
+        CREATE TABLE IF NOT EXISTS outbox_content (
+            id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS outbox_content_cleanup AFTER DELETE ON outbox
+        BEGIN DELETE FROM outbox_content WHERE id = OLD.id; END;
     """)
     return db
 
@@ -51,9 +56,31 @@ def resource():
     return {"attributes": attrs({"service.name": "agy", "host.name": host, "harness": "agy"})}
 
 
-def enqueue(db, now, signal, payload):
-    db.execute("INSERT INTO outbox(created, signal, data) VALUES (?, ?, ?)",
-               (now, signal, json.dumps(payload)))
+def prune_outbox(db, now):
+    db.execute("DELETE FROM outbox WHERE created < ?", (now - DAY,))
+    db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
+
+
+def enqueue(db, now, signal, payload, content=None):
+    row = db.execute("INSERT INTO outbox(created, signal, data) VALUES (?, ?, ?)",
+                     (now, signal, json.dumps(payload)))
+    if content:
+        db.execute("INSERT INTO outbox_content VALUES (?, ?, ?)", (row.lastrowid, *content))
+    prune_outbox(db, now)
+
+
+def cli_transcript(session):
+    return (Path.home() / ".gemini/antigravity-cli/brain" / session
+            / ".system_generated/logs/transcript.jsonl")
+
+
+def content_text(value):
+    import re
+
+    # Redact complete and already-truncated keys before clipping for OTLP.
+    value = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+                   "[REDACTED:private-key]", value, flags=re.DOTALL)
+    return value[:CONTENT_LIMIT]
 
 
 def span(turn, name, start, end, attributes, parent=None, failed=False):
@@ -74,6 +101,10 @@ def record(event, capture_content=False):
     if name not in EVENTS:
         return
     session = str(UUID(event["conversationId"]))
+    transcript = cli_transcript(session)
+    capture_content = (capture_content and os.environ.get("AGY_OTEL_CAPTURE_CONTENT") != "0"
+                       and event.get("transcriptPath") in (
+                           str(transcript), str(transcript.with_name("transcript_full.jsonl"))))
     now = time.time_ns()
     common = {"conversation.id": session, "langfuse.session.id": session}
     with closing(database()) as db, db:
@@ -95,6 +126,9 @@ def record(event, capture_content=False):
         if name == "PreInvocation" and (not turn or now - turn["start"] > DAY or restarted):
             turn = {"trace": secrets.token_hex(16), "root": secrets.token_hex(8),
                     "start": now, "invocations": {}, "children": []}
+            initial_steps = event.get("initialNumSteps")
+            if capture_content and type(initial_steps) is int and initial_steps > 0:
+                turn["prompt_step"] = initial_steps - 1
         if not turn:
             return
         model = str(event.get("modelName", ""))[:100]
@@ -118,13 +152,13 @@ def record(event, capture_content=False):
             tool = event.get("toolCall") or {}
             tool_name = str(tool.get("name", "unknown"))[:100]
             details = {**common, "gen_ai.tool.name": tool_name, "langfuse.observation.type": "tool"}
-            if capture_content and turn.get("content_tools", 0) < TOOL_CONTENT_LIMIT:
+            if capture_content and "prompt_step" in turn and turn.get("content_tools", 0) < TOOL_CONTENT_LIMIT:
                 turn["content_tools"] = turn.get("content_tools", 0) + 1
                 step = event.get("stepIdx")
-                if isinstance(step, int):
+                if type(step) is int and step > turn["prompt_step"]:
                     details["agy.step_index"] = str(step)
                 if isinstance(tool.get("args"), dict):
-                    details["langfuse.observation.input"] = json.dumps(tool["args"], ensure_ascii=False)[:CONTENT_LIMIT]
+                    details["langfuse.observation.input"] = content_text(json.dumps(tool["args"], ensure_ascii=False))
             turn["children"].append(span(
                 turn, "tool " + tool_name, now, now, details,
                 turn["root"], bool(event.get("error")),
@@ -138,9 +172,8 @@ def record(event, capture_content=False):
                 "resource": resource(),
                 "scopeSpans": [{"spans": [root, *turn["children"]]}],
             }]}
-            if capture_content:
-                payload["_agy_content_session"] = session
-            enqueue(db, now, "traces", payload)
+            content = (session, turn["prompt_step"]) if capture_content and "prompt_step" in turn else None
+            enqueue(db, now, "traces", payload, content)
             db.execute("DELETE FROM turns WHERE session = ?", (session,))
         else:
             db.execute("INSERT OR REPLACE INTO turns VALUES (?, ?, ?)",
@@ -282,16 +315,14 @@ def sender(endpoint, credential):
     return send
 
 
-def add_transcript_content(payload, session):
+def add_transcript_content(payload, session, prompt_step):
     from datetime import datetime
     from stat import S_ISREG
 
     spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     root = spans[0]
-    started = int(root["startTimeUnixNano"]) // 10**9
     stopped = int(root["endTimeUnixNano"]) // 10**9
-    brain = (Path.home() / ".gemini/antigravity-cli/brain").resolve()
-    transcript = brain / str(UUID(session)) / ".system_generated/logs/transcript.jsonl"
+    transcript = cli_transcript(str(UUID(session)))
     if transcript.resolve() != transcript:
         return
     try:
@@ -312,36 +343,39 @@ def add_transcript_content(payload, session):
     for line in lines:
         try:
             step = json.loads(line)
+            index = step["step_index"]
             created = int(datetime.fromisoformat(step["created_at"].replace("Z", "+00:00")).timestamp())
-            if started - 10 <= created <= stopped:
-                rows.append((step, created))
+            if type(index) is int and index >= prompt_step and created <= stopped + 2:
+                rows.append(step)
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             continue
-    prompts = [i for i, (step, created) in enumerate(rows)
-               if step.get("type") == "USER_INPUT" and step.get("source") == "USER_EXPLICIT"
-               and created <= started]
-    if len(prompts) != 1:
+    if not rows:
         return
-    first = prompts[0]
-    prompt = rows[first][0].get("content", "")
+    first = rows[0]
+    if (first["step_index"] != prompt_step or first.get("type") != "USER_INPUT"
+            or first.get("source") != "USER_EXPLICIT"):
+        return
+    prompt = first.get("content")
     if isinstance(prompt, str):
-        request = prompt.split("<USER_REQUEST>\n", 1)[-1].split("\n</USER_REQUEST>", 1)[0]
-        root["attributes"].extend(attrs({"langfuse.observation.input": request[:CONTENT_LIMIT]}))
+        request = prompt.removeprefix("<USER_REQUEST>\n").rsplit("\n</USER_REQUEST>", 1)[0]
+        root["attributes"].extend(attrs({"langfuse.observation.input": content_text(request)}))
 
     reply = None
     tool_results = {}
-    for step, _ in rows[first + 1:]:
+    for step in rows[1:]:
         if step.get("type") == "USER_INPUT":
             break
-        content = step.get("content")
-        if step.get("source") != "MODEL" or not isinstance(content, str) or not content.strip():
+        if step.get("source") != "MODEL":
+            continue
+        content = step.get("content") or step.get("error")
+        if not isinstance(content, str) or not content.strip():
             continue
         if step.get("type") == "PLANNER_RESPONSE":
             reply = content
-        elif isinstance(step.get("step_index"), int):
-            tool_results[str(step["step_index"])] = content[:CONTENT_LIMIT]
+        else:
+            tool_results[str(step["step_index"])] = content_text(content)
     if reply:
-        root["attributes"].extend(attrs({"langfuse.observation.output": reply[:CONTENT_LIMIT]}))
+        root["attributes"].extend(attrs({"langfuse.observation.output": content_text(reply)}))
     for child in spans[1:]:
         index = next((attr["value"]["stringValue"] for attr in child["attributes"]
                       if attr["key"] == "agy.step_index"), None)
@@ -358,25 +392,30 @@ def drain():
     with closing(database()) as db:
         with db:
             db.execute("DELETE FROM turns WHERE started < ?", (cutoff,))
-            db.execute("DELETE FROM outbox WHERE created < ?", (cutoff,))
-            db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
+            prune_outbox(db, now)
         send = sender(configured_endpoint("agy-endpoint"), (CONFIG / "credentials").read_bytes().strip())
-        rows = db.execute("SELECT id, created, signal, data FROM outbox ORDER BY id LIMIT 100").fetchall()
-        for row_id, created, signal, data in rows:
+        rows = db.execute("""
+            SELECT outbox.id, signal, data, session, prompt_step
+            FROM outbox LEFT JOIN outbox_content USING (id)
+            WHERE session IS NULL OR created <= ?
+            ORDER BY outbox.id LIMIT 100
+        """, (now - CONTENT_SETTLE_NS,)).fetchall()
+        for row_id, signal, data, session, prompt_step in rows:
             if time.monotonic() >= deadline:
                 break
             try:
                 if signal == "traces":
-                    payload = json.loads(data)
-                    session = payload.pop("_agy_content_session", None)
-                    if session:
-                        if now - created < CONTENT_SETTLE_NS:
-                            continue
-                        try:
-                            add_transcript_content(payload, session)
-                        except Exception:
-                            print(f"Skipping transcript enrichment for trace row {row_id}", file=sys.stderr)
-                        data = json.dumps(payload)
+                    try:
+                        payload = json.loads(data)
+                        # Discard the marker from earlier test builds.
+                        legacy = payload.pop("_agy_content_session", None)
+                        if legacy is not None:
+                            data = json.dumps(payload)
+                        if session:
+                            add_transcript_content(payload, session, prompt_step)
+                            data = json.dumps(payload)
+                    except Exception:
+                        print(f"Skipping transcript enrichment for trace row {row_id}", file=sys.stderr)
                 send(signal, data)
             except RejectedTelemetry:
                 print(f"Discarding {signal} row {row_id}: OTLP partial rejection", file=sys.stderr)
