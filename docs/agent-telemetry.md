@@ -212,8 +212,15 @@ currently include agy.
 
 The hooks send model labels, tool names, timing, and outcomes. Invocation
 intervals can include tool execution, and tool observations record completion
-time. Prompt and response contents, tool arguments and results, tokens, cost,
-and historical conversations are outside this integration. Completed records
+time. To also capture prompts, final replies, tool arguments and tool results
+in Langfuse, install with `agent-otel install --capture-content` or append
+`--capture-content` to the Python install command above. The option applies
+to new turns and uses the CLI's local transcript when the turn can be matched
+unambiguously. It skips system messages and thinking, caps each field at 8,192
+characters, and captures content for up to 32 tools per turn. Tool arguments
+can be queued locally before collector redaction. Loki continues receiving
+lifecycle metadata. Rerun install without the flag to revert to metadata-only
+capture. Completed records
 queue in `~/.local/state/agy-otel/queue.sqlite3`. The worker attempts delivery
 every 30 seconds while the systemd user manager runs and prunes queued records
 after 24 hours or beyond the newest 1,000. A turn interrupted before its stop

@@ -66,3 +66,33 @@ print(json.dumps([
         self.assertIn(f"{entrypoint} hook", hooks.read_text())
         self.assertIn(f'"{entrypoint}" drain', unit.read_text())
         self.assertFalse((self.root / ".local/lib/agy-otel").exists())
+
+    def test_transcript_enrichment_stays_with_one_turn(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        directory = self.root / ".gemini/antigravity-cli/brain" / session / ".system_generated/logs"
+        directory.mkdir(parents=True)
+        steps = [
+            {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "1970-01-01T00:01:00Z",
+             "content": "<USER_REQUEST>\ncurrent prompt\n</USER_REQUEST>\nmetadata"},
+            {"source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "1970-01-01T00:01:00Z",
+             "content": "system content"},
+            {"source": "MODEL", "type": "GENERIC", "created_at": "1970-01-01T00:01:01Z",
+             "step_index": 4, "content": "tool result"},
+            {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "1970-01-01T00:01:02Z",
+             "content": "current reply", "thinking": "private reasoning"},
+            {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "1970-01-01T00:01:02Z",
+             "content": "next prompt"},
+            {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "1970-01-01T00:01:02Z",
+             "content": "next reply"},
+        ]
+        (directory / "transcript.jsonl").write_text("\n".join(map(json.dumps, steps)))
+        root = {"startTimeUnixNano": "60000000000", "endTimeUnixNano": "62000000000", "attributes": []}
+        tool = {"attributes": client.attrs({"agy.step_index": "4"})}
+        payload = {"resourceSpans": [{"scopeSpans": [{"spans": [root, tool]}]}]}
+        with patch.object(Path, "home", return_value=self.root):
+            client.add_transcript_content(payload, session)
+        self.assertEqual(root["attributes"], client.attrs({
+            "langfuse.observation.input": "current prompt",
+            "langfuse.observation.output": "current reply",
+        }))
+        self.assertEqual(tool["attributes"][-1], client.attrs({"langfuse.observation.output": "tool result"})[0])
