@@ -163,8 +163,8 @@ message arrived in Discord.
 |---|---|---|---|
 | `HostRootDiskLow` | root has under 75 GiB available | 10m | warning |
 | `HostRootDiskCritical` | root has under 30 GiB available | 2m | critical |
-| `HostRootDiskFillingFast` | the last hour's trend reaches zero within 4 hours | 5m | critical |
-| `HostRootDiskFillsWithin24h` | the last 6 hours' trend reaches zero within 24 hours | 30m | warning |
+| `HostRootDiskFillingFast` | the last hour's trend reaches zero within 4 hours and at least 10 GiB was used since the hour's peak | 5m | critical |
+| `HostRootDiskFillsWithin24h` | the last 6 hours' trend reaches zero within 24 hours and at least 10 GiB was used since that window's peak | 30m | warning |
 | `TelemetryDiskLow` | another telemetry filesystem is under 15 percent available | 5m | warning |
 
 The trend alerts require most of their window's samples (90 of 120, 540 of

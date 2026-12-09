@@ -85,10 +85,13 @@ groups:
           summary: Host root filesystem has less than 30 GiB available
       - alert: HostRootDiskFillingFast
         # The last hour's trend runs out within four hours. Requires 90 of the
-        # hour's 120 samples (30s scrape), so a new or gappy series stays quiet.
+        # hour's 120 samples (30s scrape), so a new or gappy series stays quiet,
+        # and at least 10 GiB below the hour's peak, so a smaller one-off
+        # download can't fire it. Low/Critical cover small disks.
         expr: |
           max by (host, device) (predict_linear(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}[1h], 4 * 3600)) < 0
           and on (host, device) max by (host, device) (count_over_time(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}[1h])) >= 90
+          and on (host, device) max by (host, device) (max_over_time(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}[1h]) - node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}) >= 10 * 1024 ^ 3
         for: 5m
         labels:
           stack: ai-observability
@@ -98,10 +101,12 @@ groups:
           summary: Host root filesystem will be full within 4 hours at the last hour's rate
       - alert: HostRootDiskFillsWithin24h
         # Sustained six-hour decline that runs out within a day. Requires 540
-        # of the window's 720 samples.
+        # of the window's 720 samples and at least 10 GiB below the window's
+        # peak, so a smaller one-off download can't fire it.
         expr: |
           max by (host, device) (predict_linear(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}[6h], 24 * 3600)) < 0
           and on (host, device) max by (host, device) (count_over_time(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}[6h])) >= 540
+          and on (host, device) max by (host, device) (max_over_time(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}[6h]) - node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}) >= 10 * 1024 ^ 3
         for: 30m
         labels:
           stack: ai-observability

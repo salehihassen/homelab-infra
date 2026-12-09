@@ -656,6 +656,79 @@
       ]
     },
     {
+      "name": "root 9 GiB one-off download stays quiet",
+      "interval": "30s",
+      "input_series": [
+        {
+          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/root-lv\",mountpoint=\"/telemetry-disks/root\"}",
+          "values": "42949672960+0x720 42949672960-1207959552x8 33285996544+0x200"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "6h20m",
+          "alertname": "HostRootDiskFillingFast",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "6h30m",
+          "alertname": "HostRootDiskFillingFast",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "6h50m",
+          "alertname": "HostRootDiskFillingFast",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "6h30m",
+          "alertname": "HostRootDiskFillsWithin24h",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "7h10m",
+          "alertname": "HostRootDiskFillsWithin24h",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "7h50m",
+          "alertname": "HostRootDiskFillsWithin24h",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "root 12 GiB burst still fills fast",
+      "interval": "30s",
+      "input_series": [
+        {
+          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/root-lv\",mountpoint=\"/telemetry-disks/root\"}",
+          "values": "42949672960+0x720 42949672960-1610612736x8 30064771072+0x200"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "6h20m",
+          "alertname": "HostRootDiskFillingFast",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "alertname": "HostRootDiskFillingFast",
+                "stack": "ai-observability",
+                "severity": "critical",
+                "category": "disk",
+                "host": "server",
+                "device": "/dev/root-lv"
+              },
+              "exp_annotations": {
+                "summary": "Host root filesystem will be full within 4 hours at the last hour's rate"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "root steady six-hour decline runs out within a day",
       "interval": "30s",
       "input_series": [
