@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# operator.yaml comes from scripts/render-kubevirt.sh.
+resources:
+  - operator.yaml
+images:
+  - name: quay.io/kubevirt/virt-operator
+    newTag: v1.10.0@sha256:37c1287ad094eed25c4c6cc78744c06dd9bf340f7301eb0d26bdf3c4c230b738
+patches:
+  # Deleting a CRD deletes every resource of that kind, VMs and their disks
+  # included. CRD descriptions also contain literal ${...} text.
+  - target:
+      kind: CustomResourceDefinition
+    patch: |-
+      - op: add
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1prune
+        value: disabled
+      - op: add
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1substitute
+        value: disabled

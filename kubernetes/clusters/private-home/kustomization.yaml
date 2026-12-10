@@ -4,3 +4,4 @@ resources:
   - ../../infrastructure/flux-operator
   - flux-instance.yaml
   - apps.yaml
+  - kubevirt.yaml

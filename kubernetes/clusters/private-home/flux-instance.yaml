@@ -50,6 +50,9 @@ spec:
               - kubernetes/clusters/private-home
               - kubernetes/apps/speakable
               - kubernetes/infrastructure/flux-operator
+              - kubernetes/infrastructure/kubevirt
+              - kubernetes/infrastructure/kubevirt-config
+              - kubernetes/apps/vms
       - target:
           kind: Kustomization
           name: flux-system

@@ -110,6 +110,7 @@
             # Cluster administration (untracked local/private-home.md).
             pkgs.kubectl
             pkgs.fluxcd
+            pkgs.kubevirt  # virtctl, for VM consoles and `virtctl ssh`
           ];
           # Every kubeconfig saved by `just k3s-credentials`, merged; each
           # cluster is its own context (`kubectl --context public-edge ...`).

@@ -1,0 +1,47 @@
+# KubeVirt: the operator, then the KubeVirt install it manages, then the VMs.
+# Label VM nodes and create the vms Secret first (untracked local/private-home.md).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubevirt
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/infrastructure/kubevirt
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubevirt-config
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: kubevirt
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  path: ./kubernetes/infrastructure/kubevirt-config
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: vms
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: kubevirt-config
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  path: ./kubernetes/apps/vms
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
