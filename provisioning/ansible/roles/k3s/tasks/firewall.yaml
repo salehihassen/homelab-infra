@@ -1,0 +1,58 @@
+---
+# ufw rules for K3s, on hosts where ufw is active. The node ports are open to
+# the site flake's peers only, not the whole LAN: Flannel's VXLAN on 8472 is
+# unauthenticated. Pod and Service ranges may reach the host, as K3s's docs
+# recommend for ufw. Rules are only added: delete a former peer's by hand
+# (`ufw status numbered`, then `ufw delete <n>`).
+
+- name: Read the ufw status
+  ansible.builtin.command:
+    argv: [ufw, status]
+  register: k3s_ufw
+  changed_when: false
+  failed_when: false
+  # Read-only, so it runs in dry runs too and they show the rules to add.
+  check_mode: false
+
+- name: Allow K3s's TCP ports from the other nodes
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ item.value }}"
+    to_port: "{{ k3s_tcp_ports }}"
+    comment: k3s {{ item.key }}
+  loop: "{{ k3s_peers | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: "'Status: active' in k3s_ufw.stdout"
+  vars:
+    # API server on servers, etcd client and peer on etcd members, kubelet
+    # everywhere.
+    k3s_tcp_ports: >-
+      {{ ((['6443'] if k3s_role == 'server' else [])
+         + (['2379:2380'] if k3s_etcd else [])
+         + ['10250']) | join(',') }}
+
+- name: Allow Flannel VXLAN from the other nodes
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    from_ip: "{{ item.value }}"
+    to_port: "8472"
+    comment: k3s {{ item.key }} flannel
+  loop: "{{ k3s_peers | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: "'Status: active' in k3s_ufw.stdout"
+
+- name: Allow the cluster's Pod and Service ranges
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item.cidr }}"
+    comment: k3s {{ item.name }}
+  loop:
+    - { name: pods, cidr: "{{ k3s_config['cluster-cidr'] }}" }
+    - { name: services, cidr: "{{ k3s_config['service-cidr'] }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  when: "'Status: active' in k3s_ufw.stdout"

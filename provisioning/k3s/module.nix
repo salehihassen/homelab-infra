@@ -67,6 +67,20 @@ in
       description = "LAN address the node uses for cluster traffic.";
     };
 
+    peers = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = {
+        server-2 = "192.0.2.11";
+        server-3 = "192.0.2.12";
+      };
+      description = ''
+        The cluster's other nodes, as alias = LAN address. On Ubuntu hosts
+        with ufw active, roles/k3s opens K3s's node ports to these addresses
+        only. NixOS nodes open them to the LAN through networking.firewall.
+      '';
+    };
+
     nodeLabels = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -139,6 +153,8 @@ in
       k3s_package = "${cfg.package}";
       k3s_role = cfg.role;
       k3s_config = cfg.settings;
+      k3s_etcd = cfg.etcd;
+      k3s_peers = cfg.peers;
     };
 
     assertions = [

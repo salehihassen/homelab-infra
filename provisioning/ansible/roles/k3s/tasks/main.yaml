@@ -5,6 +5,8 @@
       - k3s_package is defined and k3s_package.startswith('/nix/store/')
       - k3s_role in ['server', 'agent']
       - k3s_config is mapping
+      - k3s_etcd is boolean
+      - k3s_peers is mapping
     fail_msg: Run `just k3s-vars {{ inventory_hostname }}` first.
     quiet: true
 
@@ -46,6 +48,9 @@
     name: "{{ item }}"
     state: present
   loop: [overlay, br_netfilter]
+
+- name: Open the firewall to the other nodes
+  ansible.builtin.import_tasks: firewall.yaml
 
 - name: Create the K3s configuration directory
   ansible.builtin.file:

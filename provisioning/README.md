@@ -147,7 +147,10 @@ site flake, under `hosts.<alias>.module` for NixOS nodes and
   roles. `just k3s-vars <alias>` exports the package's store path and config
   for Ansible, then `check` and `apply` as usual. The host's Nix daemon
   downloads that exact path from cache.nixos.org; nothing is built there.
-  Docker and Compose stacks keep running beside it.
+  Docker and Compose stacks keep running beside it. Where ufw is active, the
+  role opens K3s's node ports to the host's `peers` (alias = LAN address in
+  the site flake) and admits the Pod and Service ranges. It never removes
+  rules: delete a former peer's by hand.
 - `just k3s-credentials <alias> <target> <api-host> [cluster]` copies a
   server's kubeconfig and join token to `local/secrets/<alias>/`, naming its
   context after the cluster (default: the alias).
