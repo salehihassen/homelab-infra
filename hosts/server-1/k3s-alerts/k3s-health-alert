@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Alert on private-home K3s trouble that Kubernetes doesn't fix by itself.
+Python 3.10+, stdlib only. Runs as root from k3s-health-alert.timer.
+
+Problems, each alerted once per ALERT_REPEAT_HOURS while it lasts:
+  - a container stuck in CrashLoopBackOff, image pull or config errors
+    (Kubernetes never replaces such a Pod);
+  - the K3s service restarting on this host, or not running;
+  - the Kubernetes API not answering;
+  - a HEALTH_URLS endpoint failing two checks in a row.
+No recovery posts, matching the backup alerts.
+
+Configuration (/etc/k3s-health-alert/alert.env):
+  PING_ME_USER, PING_ME_HELPER  account and Ping Me helper that deliver alerts
+  HEALTH_URLS         space-separated URLs that must return 200
+  ALERT_REPEAT_HOURS  reminder interval (default 24)
+  ALERT_TRANSPORT     ping-me (default) or dry-run (print instead)
+
+  k3s-health-alert check | test-message
+"""
+import json, os, socket, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+STATE = Path("/var/lib/k3s-health-alert/state.json")
+BAD_REASONS = {"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull",
+               "CreateContainerConfigError", "CreateContainerError", "InvalidImageName"}
+SCOPE = "Owner-configured K3s health alerts (k3s-health-alert)"
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+
+
+def pod_problems():
+    out = run("k3s", "kubectl", "get", "pods", "-A", "-o", "json", "--request-timeout=30s")
+    if out.returncode:
+        return {"api": f"Kubernetes API not answering from {socket.gethostname()}: {out.stderr.strip()[:200]}"}
+    problems = {}
+    for pod in json.loads(out.stdout)["items"]:
+        ns, name = pod["metadata"]["namespace"], pod["metadata"]["name"]
+        node = pod["spec"].get("nodeName", "?")
+        statuses = pod.get("status", {})
+        for c in statuses.get("initContainerStatuses", []) + statuses.get("containerStatuses", []):
+            reason = (c.get("state", {}).get("waiting") or {}).get("reason")
+            if reason in BAD_REASONS:
+                # Keyed by owner-ish name, so a new Pod of the same app is the same problem.
+                app = name.rsplit("-", 2)[0] if name.count("-") >= 2 else name
+                problems[f"pod/{ns}/{app}/{c['name']}"] = (
+                    f"{ns}/{name} container {c['name']} on {node}: {reason}, "
+                    f"{c.get('restartCount', 0)} restarts.\n"
+                    f"Inspect: kubectl -n {ns} describe pod {name}; kubectl -n {ns} logs {name} -c {c['name']} --previous\n"
+                    f"Kubernetes won't replace this Pod; delete it or roll the Deployment once fixed.")
+    return problems
+
+
+def k3s_problems(state):
+    props = dict(l.split("=", 1) for l in run("systemctl", "show", "k3s", "-p", "NRestarts,ActiveState").stdout.split() if "=" in l)
+    problems = {}
+    if props.get("ActiveState") != "active":
+        problems["k3s-down"] = f"k3s.service on {socket.gethostname()} is {props.get('ActiveState', 'unknown')}."
+    restarts = int(props.get("NRestarts") or 0)
+    last = state.get("k3s_restarts")
+    state["k3s_restarts"] = restarts
+    if last is not None and restarts > last:
+        # A fresh key each time, so every new restart burst is reported.
+        problems[f"k3s-restart-{restarts}"] = (
+            f"k3s.service on {socket.gethostname()} restarted {restarts - last} time(s) in the last check interval "
+            f"({restarts} since it was last started by hand or boot).\n"
+            "Inspect: journalctl -u k3s --since -15min | grep -E 'leaderelection lost|slow fdatasync|fatal'")
+    return problems
+
+
+def health_problems(state):
+    problems, fails = {}, state.setdefault("health_fails", {})
+    for url in os.environ.get("HEALTH_URLS", "").split():
+        try:
+            with urllib.request.urlopen(url, timeout=15) as r:
+                ok, detail = r.status == 200, f"HTTP {r.status}"
+        except Exception as exc:  # HTTPError, timeouts, DNS, TLS
+            ok, detail = False, f"{type(exc).__name__}: {str(exc)[:150]}"
+        fails[url] = 0 if ok else fails.get(url, 0) + 1
+        if fails[url] >= 2:
+            problems[f"health/{url}"] = f"{url} failed {fails[url]} checks in a row: {detail}."
+    return problems
+
+
+def send(title, message):
+    if os.environ.get("ALERT_TRANSPORT") == "dry-run":
+        print(json.dumps({"title": title, "message": message}))
+        return True
+    user, helper = os.environ.get("PING_ME_USER"), os.environ.get("PING_ME_HELPER")
+    if not user or not helper:
+        print("PING_ME_USER or PING_ME_HELPER unset; alert not delivered.", file=sys.stderr)
+        return False
+    rid = f"k3s-alert-{int(time.time())}-{os.getpid()}"
+    out = run("runuser", "-u", user, "--", "python3", helper, "send", "--mode", "notify",
+              "--authorized-scope", SCOPE, "--title", title, "--message", message, "--request-id", rid)
+    print(f"ping-me exit {out.returncode}: {(out.stdout or out.stderr).strip()[:300]}", file=sys.stderr)
+    return out.returncode == 0
+
+
+def check():
+    try:
+        state = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        state = {}
+    problems = {**pod_problems(), **k3s_problems(state), **health_problems(state)}
+    alerted, now = state.setdefault("alerted", {}), time.time()
+    repeat = float(os.environ.get("ALERT_REPEAT_HOURS") or 24) * 3600
+    status = 0
+    for key, message in sorted(problems.items()):
+        if now - alerted.get(key, 0) < repeat:
+            continue
+        if send(f"K3s problem on {socket.gethostname()}: {key}", message):
+            alerted[key] = now
+        else:
+            status = 1
+    if os.environ.get("ALERT_TRANSPORT") == "dry-run":
+        return status  # A trial run leaves the state alone.
+    # Forget resolved problems, so a recurrence alerts at once.
+    state["alerted"] = {k: v for k, v in alerted.items() if k in problems}
+    STATE.parent.mkdir(mode=0o700, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    tmp.replace(STATE)
+    return status
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["check"]:
+        sys.exit(check())
+    if sys.argv[1:] == ["test-message"]:
+        sys.exit(0 if send(f"[TEST] {socket.gethostname()} k3s-health-alert path check, ignore",
+                           "Manual delivery test. Nothing is wrong.") else 1)
+    print(__doc__, file=sys.stderr)
+    sys.exit(2)

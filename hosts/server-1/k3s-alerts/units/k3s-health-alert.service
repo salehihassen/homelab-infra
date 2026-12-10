@@ -1,0 +1,11 @@
+[Unit]
+Description=Alert on crash-looping Pods, K3s restarts and failing health checks
+Documentation=file:///usr/local/sbin/k3s-health-alert
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/k3s-health-alert/alert.env
+ExecStart=/usr/local/sbin/k3s-health-alert check
+StateDirectory=k3s-health-alert
+StateDirectoryMode=0700
+TimeoutStartSec=4min

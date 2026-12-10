@@ -1,0 +1,10 @@
+[Unit]
+Description=Check K3s health every 5 minutes
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=5min
+Unit=k3s-health-alert.service
+
+[Install]
+WantedBy=timers.target
