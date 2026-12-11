@@ -74,7 +74,7 @@ What each agent sends:
 | Claude Code | prompt per interaction; model calls with tokens; tool calls with input and output (assistant text is in Loki only) | everything, including assistant responses and cost per request | cost, tokens, sessions, active time, lines changed |
 | Codex | turns, model calls, tool calls by name; no content (Codex keeps content out of spans) | everything: prompts, tool arguments and output, responses | API requests, durations, tool calls |
 | pi (`pi-otel`) | full GenAI trees: messages, tool arguments and results, tokens | lifecycle events | GenAI token and duration histograms, cost |
-| agy | turn and invocation intervals, tool completions | session starts and turn stops | None |
+| agy | turn and invocation intervals, tool completions, optional prompt/reply and tool content | session starts and turn stops | None |
 | Scripts | whatever they emit; use `gen_ai.*` or `langfuse.*` attributes for rich views | log records | any OTLP metric |
 
 Prometheus series from agents are per process, and Claude Code's are also per
@@ -212,8 +212,22 @@ currently include agy.
 
 The hooks send model labels, tool names, timing, and outcomes. Invocation
 intervals can include tool execution, and tool observations record completion
-time. Prompt and response contents, tool arguments and results, tokens, cost,
-and historical conversations are outside this integration. Completed records
+time. To also capture prompts, final replies, tool arguments and tool results
+in Langfuse, install with `agent-otel install --capture-content` or append
+`--capture-content` to the Python install command above. The option applies
+to new Antigravity CLI turns and matches the prompt by its transcript step
+number. The global hook still records lifecycle metadata for other launchers.
+Set `AGY_OTEL_CAPTURE_CONTENT=0` for a metadata-only CLI process. Content traces wait at least 15 seconds for the transcript to
+settle. It skips system messages and thinking, caps each field at 8,192
+characters, and captures content for up to 32 tools per turn. The compact
+transcript may already truncate fields. If the turn falls outside the last
+2 MiB of its transcript before delivery, transcript enrichment is skipped.
+Tokens, cost, and historical turns stay outside this integration. Tool arguments
+can be queued locally. Content reaches the existing collector before redaction,
+which covers common secret formats. Loki continues receiving
+lifecycle metadata. Rerun install without the flag to revert to metadata-only
+capture for future turns. Already queued turns retain their original capture
+setting. Keep the flag when upgrading an opted-in installation. Completed records
 queue in `~/.local/state/agy-otel/queue.sqlite3`. The worker attempts delivery
 every 30 seconds while the systemd user manager runs and prunes queued records
 after 24 hours or beyond the newest 1,000. A turn interrupted before its stop
