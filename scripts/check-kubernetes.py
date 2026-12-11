@@ -259,7 +259,9 @@ def check_no_unresolved_variables(path):
 def export_schemas(directory):
     for path in ["kubernetes/schemas/flux-2.10.0-crds.yaml",
                  "kubernetes/infrastructure/flux-operator/operator.yaml",
-                 "kubernetes/infrastructure/cloudnative-pg/operator.yaml"]:
+                 "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
+                 "kubernetes/infrastructure/kubevirt/operator.yaml",
+                 "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]:
         for doc in yaml.safe_load_all((ROOT / path).read_text()):
             if doc and doc["kind"] == "CustomResourceDefinition":
                 for version in doc["spec"]["versions"]:

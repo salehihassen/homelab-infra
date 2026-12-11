@@ -1,0 +1,67 @@
+# A small Ubuntu VM for experiments. Its root disk is a container image and
+# /scratch an empty 10 GiB disk on the node, so both reset whenever the VM
+# restarts: keep nothing in it.
+# SSH: `virtctl ssh` with a key from the vm-ssh-keys Secret, created by hand
+# (untracked local/private-home.md).
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: sandbox
+  namespace: vms
+spec:
+  runStrategy: Always
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sandbox
+    spec:
+      # Nodes labelled for VMs (untracked local/private-home.md), not
+      # server-1, whose root disk also holds etcd and Docker.
+      nodeSelector:
+        homelab.example/vms: "true"
+      domain:
+        cpu:
+          cores: 2
+        memory:
+          guest: 2Gi
+        devices:
+          disks:
+            - name: root
+              disk: {bus: virtio}
+            - name: cloudinit
+              disk: {bus: virtio}
+            - name: scratch
+              serial: scratch
+              disk: {bus: virtio}
+          interfaces:
+            - name: default
+              masquerade: {}
+      networks:
+        - name: default
+          pod: {}
+      accessCredentials:
+        - sshPublicKey:
+            source:
+              secret:
+                secretName: vm-ssh-keys
+            propagationMethod:
+              noCloud: {}
+      volumes:
+        - name: root
+          containerDisk:
+            image: quay.io/containerdisks/ubuntu:24.04@sha256:ea164c514b308286bdc179b403298efd2d8ae549af518a82a029e1bbb027f3a4
+        - name: scratch
+          emptyDisk:
+            capacity: 10Gi
+        - name: cloudinit
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              user: ubuntu
+              ssh_pwauth: false
+              fs_setup:
+                - {label: scratch, filesystem: ext4, device: /dev/disk/by-id/virtio-scratch}
+              mounts:
+                - [LABEL=scratch, /scratch, ext4, "defaults,nofail", "0", "2"]
+              runcmd:
+                - [chown, "ubuntu:ubuntu", /scratch]

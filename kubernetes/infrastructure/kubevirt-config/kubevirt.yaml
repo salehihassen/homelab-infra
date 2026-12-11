@@ -1,0 +1,24 @@
+# The KubeVirt install itself, which virt-operator rolls out (API, controller,
+# and a virt-handler on every node). Its own CRD, so it applies after the
+# operator's Kustomization is ready.
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  namespace: kubevirt
+spec:
+  certificateRotateStrategy: {}
+  configuration:
+    developerConfiguration:
+      featureGates: []
+  customizeComponents: {}
+  imagePullPolicy: IfNotPresent
+  # virt-handler (the per-node agent) and VMs only on nodes labelled for VMs.
+  workloads:
+    nodePlacement:
+      nodeSelector:
+        homelab.example/vms: "true"
+  # Running VMs move to the new virt-launcher after a KubeVirt upgrade.
+  workloadUpdateStrategy:
+    workloadUpdateMethods:
+      - LiveMigrate
