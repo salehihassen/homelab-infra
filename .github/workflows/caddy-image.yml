@@ -1,0 +1,64 @@
+name: Publish cluster Caddy image
+
+# Builds the `cluster` target of server-1's Caddy Dockerfile (Caddy plus the
+# Porkbun DNS module) for the private-home cluster. Pull requests only build,
+# main and manual runs push to GHCR. kubernetes/apps/caddy pins the pushed
+# digest, so a new image only reaches the cluster through a reviewed change to
+# that pin.
+on:
+  push:
+    branches: [main]
+    paths:
+      - hosts/server-1/caddy/Dockerfile
+      - .github/workflows/caddy-image.yml
+      - .github/scripts/build-caddy-image.sh
+  pull_request:
+    paths:
+      - hosts/server-1/caddy/Dockerfile
+      - .github/workflows/caddy-image.yml
+      - .github/scripts/build-caddy-image.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caddy-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Pull requests: build and check with a read-only token.
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: bash .github/scripts/build-caddy-image.sh
+
+  # main and manual runs: build, check and push.
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: bash .github/scripts/build-caddy-image.sh
+      - name: Push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$TAG"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")"
+          echo "Pin in kubernetes/apps/caddy/statefulset.yaml: caddy-porkbun:$TAG@${digest#*@}" >> "$GITHUB_STEP_SUMMARY"
+          echo "caddy-porkbun:$TAG@${digest#*@}"

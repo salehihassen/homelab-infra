@@ -4,9 +4,32 @@
 # services.k3s module.
 let
   cfg = config.homelab.k3s;
+  ingress = cfg.ingress;
 in
 {
   imports = [ ../../k3s/module.nix ];
+
+  options.homelab.k3s.ingress = {
+    listenAddresses = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [
+        "100.64.0.11"
+        "fd7a:115c:a1e0::11"
+      ];
+      description = ''
+        The node's Tailscale addresses. When set, port 443 on each forwards to
+        the cluster's Caddy (kubernetes/apps/caddy), and the node should carry
+        the homelab.example/ingress=true label.
+      '';
+    };
+
+    target = lib.mkOption {
+      type = lib.types.str;
+      default = "10.43.80.20:443";
+      description = "The Caddy Service's ClusterIP and port (kubernetes/apps/caddy/service.yaml).";
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     services.k3s = {
@@ -40,5 +63,40 @@ in
       matchConfig.Name = "veth* cni* flannel*";
       linkConfig.Unmanaged = true;
     };
+
+    # A plain TCP relay to the Caddy Service: TLS ends in Caddy, and Pods
+    # need no host network or privileged port. FreeBind lets the socket
+    # start before Tailscale has its addresses.
+    systemd.sockets.homelab-ingress = lib.mkIf (ingress.listenAddresses != [ ]) {
+      description = "HTTPS on the Tailscale addresses, for the cluster's Caddy";
+      wantedBy = [ "sockets.target" ];
+      listenStreams = map (
+        address: if lib.hasInfix ":" address then "[${address}]:443" else "${address}:443"
+      ) ingress.listenAddresses;
+      socketConfig.FreeBind = true;
+    };
+    systemd.services.homelab-ingress = lib.mkIf (ingress.listenAddresses != [ ]) {
+      description = "Relay HTTPS to the cluster's Caddy";
+      requires = [ "homelab-ingress.socket" ];
+      after = [ "homelab-ingress.socket" ];
+      serviceConfig = {
+        ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --connections-max=1024 ${ingress.target}";
+        DynamicUser = true;
+        CapabilityBoundingSet = "";
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+      };
+    };
+    networking.firewall.interfaces.tailscale0.allowedTCPPorts = lib.mkIf (
+      ingress.listenAddresses != [ ]
+    ) [ 443 ];
   };
 }

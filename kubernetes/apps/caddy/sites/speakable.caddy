@@ -1,0 +1,11 @@
+https://{$SPEAK_DOMAIN} {
+	# Reject oversized bodies before FastAPI parses JSON. Keep this aligned with
+	# conversion.max_body_bytes in Speakable's config.
+	request_body {
+		max_size 256KB
+	}
+
+	reverse_proxy http://speakable.speakable.svc.cluster.local:8000 {
+		header_up -Tailscale-*
+	}
+}

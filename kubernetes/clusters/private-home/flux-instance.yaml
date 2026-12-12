@@ -53,6 +53,7 @@ spec:
               - kubernetes/infrastructure/kubevirt
               - kubernetes/infrastructure/kubevirt-config
               - kubernetes/apps/vms
+              - kubernetes/apps/caddy
       - target:
           kind: Kustomization
           name: flux-system
