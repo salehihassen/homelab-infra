@@ -157,6 +157,15 @@ def check_workload_folder(path):
             check_pod(where, pod_spec(doc), long_running=doc["kind"] != "CronJob")
 
 
+def check_caddy(path="kubernetes/apps/caddy"):
+    # The Caddyfile imports every *.caddy file in the ConfigMap, and CI
+    # validates every file in sites/, so the two lists must match.
+    config = next(d for d in of_kind(render(path), "ConfigMap") if d["metadata"]["name"].startswith("caddy-config"))
+    sites = {p.name for p in (ROOT / path / "sites").glob("*.caddy")}
+    check(set(config["data"]) == {"Caddyfile"} | sites,
+          f"{path}: list every sites/*.caddy file under configMapGenerator, and nothing else")
+
+
 def check_postgres(path="kubernetes/databases/postgres"):
     docs = render(path)
     for entry in sorted((ROOT / path / "app-databases").glob("*/kustomization.yaml")):
@@ -284,6 +293,7 @@ def main():
         check_flux_root(cluster)
     for path in workloads:
         check_workload_folder(path)
+    check_caddy()
     check_postgres()
     check_twenty()
     for path in folders("kubernetes/infrastructure"):

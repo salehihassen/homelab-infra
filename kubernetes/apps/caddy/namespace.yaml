@@ -2,3 +2,12 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: caddy
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  # Pruning the namespace would delete the hand-made Secret and ConfigMap
+  # and the certificate volumes.
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

@@ -56,8 +56,12 @@ spec:
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {cpu: "1", memory: 256Mi}
+          # Ready only once this replica holds its certificate, so a new
+          # replica never serves without one. With the StatefulSet's ordered
+          # start, the replicas also order their first certificate in turn.
           readinessProbe:
-            httpGet: {path: /healthz, port: health}
+            exec:
+              command: [/bin/sh, -c, "ls /data/caddy/certificates/*/*/*.crt >/dev/null 2>&1"]
             periodSeconds: 10
           livenessProbe:
             httpGet: {path: /healthz, port: health}

@@ -9,6 +9,10 @@
 	# Unprivileged ports inside the Pod; the Service maps 443 to https_port.
 	https_port 8443
 	http_port 8080
+	# The relay and Service carry TCP only, so don't advertise HTTP/3.
+	servers {
+		protocols h1 h2
+	}
 
 	acme_dns porkbun {
 		api_key {file./run/secrets/porkbun_api_key}

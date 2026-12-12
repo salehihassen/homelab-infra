@@ -49,9 +49,10 @@ The ConfigMap and Secret made by hand aren't watched. After changing either:
 `kubectl --context private-home -n caddy rollout restart statefulset/caddy`.
 
 **A new Caddy or Porkbun version:** change `hosts/server-1/caddy/Dockerfile`
-(server-1's Compose Caddy uses it too). The pull request's
-`Publish cluster Caddy image` run pushes the image and prints the
-`caddy-porkbun:<tag>@sha256:...` line to pin in `statefulset.yaml`.
+(server-1's Compose Caddy uses it too). Pull requests only build the image.
+After merging, the `Publish cluster Caddy image` run on main pushes it and
+prints the `caddy-porkbun:<tag>@sha256:...` line to pin in `statefulset.yaml`
+in a follow-up pull request.
 
 ## Adding a site
 
@@ -59,6 +60,7 @@ The ConfigMap and Secret made by hand aren't watched. After changing either:
    it under `configMapGenerator` in `kustomization.yaml`.
 2. An egress rule to the app's Pods in `network-policy.yaml`, and an ingress
    rule from Caddy in the app's own policy (as in `kubernetes/apps/speakable`).
+   CI checks that every site file is in the ConfigMap.
 3. Add `<APP>_DOMAIN` to `caddy-routing` before merging. Caddy refuses to start
    on an empty site address.
 4. DNS: A and AAAA records for the name pointing at each ingress node's
@@ -83,5 +85,10 @@ sudo k3s kubectl -n caddy create secret generic caddy-porkbun \
 ```
 
 Then set `homelab.k3s.ingress.listenAddresses` for each ingress node in the
-site flake and `just deploy` it. Before changing DNS, test each node:
+site flake and `just deploy` it. A new ingress node also needs its Flannel
+address in the `relays-to-caddy` policy.
+
+The `caddy` Flux Kustomization (`kubernetes/clusters/private-home/caddy.yaml`)
+starts suspended. Unsuspend it in the pull request that pins the first image
+published from main. Before changing DNS, test each node:
 `curl --resolve speak.<zone>:443:<node-tailscale-ip> https://speak.<zone>/health`.
