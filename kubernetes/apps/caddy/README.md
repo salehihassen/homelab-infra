@@ -86,9 +86,5 @@ sudo k3s kubectl -n caddy create secret generic caddy-porkbun \
 
 Then set `homelab.k3s.ingress.listenAddresses` for each ingress node in the
 site flake and `just deploy` it. A new ingress node also needs its Flannel
-address in the `relays-to-caddy` policy.
-
-The `caddy` Flux Kustomization (`kubernetes/clusters/private-home/caddy.yaml`)
-starts suspended. Unsuspend it in the pull request that pins the first image
-published from main. Before changing DNS, test each node:
+address in the `relays-to-caddy` policy. Before changing DNS, test each node:
 `curl --resolve speak.<zone>:443:<node-tailscale-ip> https://speak.<zone>/health`.
