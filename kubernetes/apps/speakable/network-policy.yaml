@@ -27,6 +27,28 @@ spec:
       ports:
         - {protocol: TCP, port: 8000}
 ---
+# The cluster's Caddy (kubernetes/apps/caddy), once DNS points Speakable's
+# name at the ingress nodes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: caddy-to-speakable
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: speakable
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: caddy
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: caddy
+      ports:
+        - {protocol: TCP, port: 8000}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

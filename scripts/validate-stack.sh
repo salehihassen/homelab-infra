@@ -151,6 +151,17 @@ PY
   ci_routing_overrides=(--env MEDIA_JELLYFIN_DOMAIN=)
   ci_caddy validate
   ci_caddy adapt | python3 scripts/check-routing.py --absent-domain MEDIA_JELLYFIN_DOMAIN
+  # The private-home cluster's Caddy (kubernetes/apps/caddy), laid out as its
+  # ConfigMap mounts it: the Caddyfile and every site file in one directory.
+  mkdir "$ci_secrets/cluster-caddy"
+  cp "$repo_root/kubernetes/apps/caddy/Caddyfile" "$repo_root"/kubernetes/apps/caddy/sites/*.caddy \
+    "$ci_secrets/cluster-caddy/"
+  docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+    --env PRIVATE_ZONE=private.example --env SPEAK_DOMAIN=speak.private.example \
+    --mount "type=bind,src=$ci_secrets/cluster-caddy,dst=/etc/caddy,readonly" \
+    --mount "type=bind,src=$ci_secrets/porkbun_api_key,dst=/run/secrets/porkbun_api_key,readonly" \
+    --mount "type=bind,src=$ci_secrets/porkbun_api_secret_key,dst=/run/secrets/porkbun_api_secret_key,readonly" \
+    --entrypoint caddy services-caddy-ci validate --config /etc/caddy/Caddyfile --adapter caddyfile
 )
 
 validate_alloy() {

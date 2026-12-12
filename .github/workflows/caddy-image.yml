@@ -1,0 +1,64 @@
+name: Publish cluster Caddy image
+
+# Builds the `cluster` target of server-1's Caddy Dockerfile (Caddy plus the
+# Porkbun DNS module) for the private-home cluster, and pushes it to GHCR.
+# kubernetes/apps/caddy pins the pushed digest, so a new image only reaches the
+# cluster through a reviewed change to that pin.
+on:
+  push:
+    branches: [main]
+    paths:
+      - hosts/server-1/caddy/Dockerfile
+      - .github/workflows/caddy-image.yml
+  # Same-repository pull requests publish too, so a pull request can pin the
+  # image it builds. Pull requests from forks get a read-only token and only
+  # build.
+  pull_request:
+    paths:
+      - hosts/server-1/caddy/Dockerfile
+      - .github/workflows/caddy-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caddy-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          version="$(sed -n 's/^RUN xcaddy build \(v[0-9.]*\).*/\1/p' hosts/server-1/caddy/Dockerfile)"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/caddy-porkbun"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "TAG=${version#v}-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          docker build --pull --target cluster --tag "$image:${version#v}-${GITHUB_SHA::12}" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --file hosts/server-1/caddy/Dockerfile hosts/server-1/caddy
+          docker run --rm --network none "$image:${version#v}-${GITHUB_SHA::12}" caddy list-modules | grep -qx 'dns.providers.porkbun'
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$TAG"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")"
+          echo "Pin in kubernetes/apps/caddy/statefulset.yaml: caddy-porkbun:$TAG@${digest#*@}" >> "$GITHUB_STEP_SUMMARY"
+          echo "caddy-porkbun:$TAG@${digest#*@}"

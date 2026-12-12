@@ -1,0 +1,67 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# HTTPS from the ingress nodes' proxies, which connect through the Service
+# from each node's own network namespace. K3s's policy controller admits a
+# Pod's own node by itself, and a proxy on another node arrives from that
+# node's Flannel address, so the source can't be narrowed to Pods. Caddy is
+# the entry point, so any source may reach it on this port only. The probe
+# port needs no rule: the kubelet runs on the Pod's own node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: https-to-caddy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: caddy
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: caddy-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: caddy
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # Backends: one entry per site in sites/.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: speakable
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: speakable
+      ports:
+        - {protocol: TCP, port: 8000}
+    # Let's Encrypt and the Porkbun API over HTTPS, and the public resolvers
+    # that check the DNS-01 record. Not the LAN, Tailscale or the cluster.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
