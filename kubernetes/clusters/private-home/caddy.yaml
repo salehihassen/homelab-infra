@@ -17,6 +17,5 @@ spec:
   prune: false
   wait: true
   # Create the routing ConfigMap and Porkbun Secret and label the ingress
-  # nodes first (kubernetes/apps/caddy/README.md). Stays suspended until the
-  # statefulset pins an image published from main.
-  suspend: true
+  # nodes first (kubernetes/apps/caddy/README.md).
+  suspend: false
