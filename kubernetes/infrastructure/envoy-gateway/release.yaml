@@ -27,22 +27,17 @@ spec:
     kind: OCIRepository
     name: envoy-gateway
   # The CRDs are in the chart's crds/ folder, which Helm never deletes.
+  install:
+    crds: CreateReplace
   upgrade:
     crds: CreateReplace
   values:
     global:
       images:
+        # Also the shutdown-manager sidecar in each proxy Pod.
         envoyGateway:
           image: docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd
         # Unused until a rate limit is configured; pinned so it can't start
         # unpinned.
         ratelimit:
           image: docker.io/envoyproxy/ratelimit:a7a61514@sha256:0277b070ac7c1856d7bf430cecc413d84d7cb2023443e8560aaa12d30aba6e55
-    config:
-      envoyGateway:
-        provider:
-          type: Kubernetes
-          kubernetes:
-            # A sidecar in each proxy Pod, from the controller's image.
-            shutdownManager:
-              image: docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd

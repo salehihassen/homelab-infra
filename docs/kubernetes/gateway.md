@@ -100,9 +100,8 @@ $K -n cert-manager create secret generic porkbun-api-credentials \
   --from-file=secret-key=<porkbun_api_secret_key file>
 ```
 
-Label the ingress nodes `homelab.example/ingress=true`, set
-`homelab.k3s.ingress.listenAddresses` for each in the site flake and
-`just deploy` it. A new ingress node also needs its Flannel address in the
+For each ingress node, set `homelab.k3s.ingress.listenAddresses` in the site
+flake and `just deploy` it. A new ingress node also needs its Flannel address in the
 `relays-to-envoy` policy.
 
 Flux's `gateway` Kustomization is Ready once the certificate is issued; the

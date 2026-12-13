@@ -49,6 +49,11 @@ spec:
           - op: add
             path: /spec/template/spec/containers/0/args/-
             value: --no-cross-namespace-refs=true
+          # Retry a failed install or upgrade instead of stalling until the
+          # next change.
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=DefaultToRetryOnFailure=true
       - target:
           kind: GitRepository
           name: flux-system

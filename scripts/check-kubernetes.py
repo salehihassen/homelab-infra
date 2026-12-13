@@ -26,6 +26,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+IMAGE_ARG = re.compile(r"^--[a-z0-9-]*image=(.+)$")
+HELM_LAYER = {"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"}
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|CLIENT_URL")
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "homelab-infra/kubernetes"
 # Validation-only schemas for the HelmRelease kind; Flux Operator installs the
@@ -85,8 +87,11 @@ def charts(path):
         ref = spec.get("chartRef", {})
         source = sources.get((meta["namespace"], ref.get("name"))) if ref.get("kind") == "OCIRepository" else None
         pin = (source or {}).get("spec", {}).get("ref", {})
-        check(set(pin) == {"digest"}, f"{path} {label(release)}: install a chart from an OCIRepository "
-                                      "in its own folder and namespace, pinned by digest only")
+        where = f"{path} {label(release)}"
+        check(set(pin) == {"digest"} and source["spec"].get("layerSelector") == HELM_LAYER,
+              f"{where}: install a chart from an OCIRepository in its own folder and namespace, "
+              "pinned by digest only, selecting the chart layer")
+        check(not spec.get("valuesFrom"), f"{where}: keep values in Git, where validation sees them")
         if set(pin) == {"digest"}:
             rendered += helm_template(source["spec"]["url"], pin["digest"], meta["name"], meta["namespace"],
                                       yaml.safe_dump(spec.get("values", {})))
@@ -217,6 +222,8 @@ def check_workload_folder(path):
     for doc in docs:
         where = f"{path} {label(doc)}"
         check(doc["kind"] not in {"Secret", "Ingress"}, f"{where}: credentials and public routes stay out of Git")
+        check(doc["kind"] not in {"HelmRelease", "OCIRepository", "HelmRepository"},
+              f"{where}: charts belong in kubernetes/infrastructure, where validation renders them")
         if doc["kind"] == "Service":
             check(doc["spec"].get("type", "ClusterIP") == "ClusterIP", f"{where}: Services stay ClusterIP")
         if doc["kind"] in {"Deployment", "StatefulSet", "CronJob"}:
@@ -258,8 +265,13 @@ def check_postgres(path="kubernetes/databases/postgres"):
 
 def check_infrastructure_images(path):
     docs = render(path) + charts(path)
-    images = [(label(d), c["image"]) for d in of_kind(docs, "Deployment") + of_kind(docs, "Job")
-              for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]]
+    containers = [(label(d), c) for kind in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
+                  for d in of_kind(docs, kind)
+                  for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]]
+    # Images that controllers start later, passed as flags (cert-manager's
+    # HTTP-01 solver).
+    images = [(where, image) for where, c in containers
+              for image in [c["image"]] + [IMAGE_ARG.match(a)[1] for a in c.get("args", []) if IMAGE_ARG.match(a)]]
     # Images Envoy Gateway's controller starts: the proxies, their
     # shutdown-manager sidecar, and the rate limiter.
     for proxy in of_kind(docs, "EnvoyProxy"):

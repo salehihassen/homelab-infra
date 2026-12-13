@@ -19,8 +19,7 @@ in
       ];
       description = ''
         The node's Tailscale addresses. When set, port 443 on each forwards to
-        the cluster's Gateway (kubernetes/infrastructure/gateway), and the node
-        should carry the homelab.example/ingress=true label.
+        the cluster's Gateway (kubernetes/infrastructure/gateway).
       '';
     };
 

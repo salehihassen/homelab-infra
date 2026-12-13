@@ -24,8 +24,6 @@ spec:
   chartRef:
     kind: OCIRepository
     name: cert-manager
-  upgrade:
-    crds: CreateReplace
   values:
     # The chart's CRDs carry helm.sh/resource-policy: keep, so uninstalling
     # never deletes the certificates and their Secrets.
@@ -40,6 +38,11 @@ spec:
     webhook:
       image:
         digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+    # Unused until an HTTP-01 solver is configured; pinned so it can't start
+    # unpinned.
+    acmesolver:
+      image:
+        digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
     # A post-install check Job; the HelmRelease already waits for readiness.
     startupapicheck:
       enabled: false
