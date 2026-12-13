@@ -160,8 +160,8 @@ site flake, under `hosts.<alias>.module` for NixOS nodes and
   `nodeLabels`.
 - `vm-test/run-vm.sh` with `VM_LAN` adds a VM-to-VM link for multi-node tests.
 - NixOS nodes with `homelab.k3s.ingress.listenAddresses` (their Tailscale
-  addresses) relay port 443 there to the cluster's Caddy
-  (`kubernetes/apps/caddy`) and open it on `tailscale0` only.
+  addresses) relay port 443 there to the cluster's Gateway
+  (`kubernetes/infrastructure/gateway`) and open it on `tailscale0` only.
 
 The cluster itself and its first app: setup steps are in the untracked
 `local/private-home.md`.

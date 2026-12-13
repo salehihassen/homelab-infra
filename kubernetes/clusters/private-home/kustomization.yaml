@@ -5,4 +5,4 @@ resources:
   - flux-instance.yaml
   - apps.yaml
   - kubevirt.yaml
-  - caddy.yaml
+  - gateway.yaml

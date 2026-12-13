@@ -1,0 +1,13 @@
+# Input to scripts/render-cert-manager.sh; not a HelmRelease.
+fullnameOverride: porkbun-webhook
+# The API group cert-manager calls the solver through. Must match the
+# ClusterIssuer's solver groupName.
+groupName: acme.homelab.example
+image:
+  tag: "2.0.11"
+  digest: sha256:f59de76f25591f8130d73fc2fae9e71a645f8c579ed0e3829955699dc07d40a3
+rbac:
+  secretAccess:
+    # The only Secret the webhook may read (created by hand, see
+    # docs/kubernetes/gateway.md).
+    secretNames: [porkbun-api-credentials]

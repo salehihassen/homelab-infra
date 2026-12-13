@@ -1,0 +1,59 @@
+# The Envoy proxies only. The controllers in this namespace and in
+# cert-manager talk to the Kubernetes API on the nodes' LAN addresses, which
+# stay out of this public repository, so they have no policy.
+#
+# HTTPS from the ingress nodes' relays, which connect through the Service from
+# each node's own network namespace. K3s's policy controller admits a Pod's
+# own node by itself (which also covers the kubelet's probes). A relay on
+# another node arrives from that node's Flannel address, the first address of
+# its Pod range (`kubectl get node <alias> -o jsonpath='{.spec.podCIDR}'`),
+# which Pod traffic never uses. Add a line here for each new ingress node.
+# Envoy listens on the Gateway's port plus 10000.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relays-to-envoy
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: envoy
+      app.kubernetes.io/component: proxy
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 10.42.1.0/32}  # server-4
+        - ipBlock: {cidr: 10.42.2.0/32}  # server-5
+      ports:
+        - {protocol: TCP, port: 10443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: envoy-egress
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: envoy
+      app.kubernetes.io/component: proxy
+  policyTypes: [Egress]
+  egress:
+    # Configuration and certificates from the Envoy Gateway controller.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway-helm
+      ports:
+        - {protocol: TCP, port: 18000}
+    # Backends: one entry per HTTPRoute. Envoy connects to Pod addresses
+    # directly, so it needs no DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: speakable
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: speakable
+      ports:
+        - {protocol: TCP, port: 8000}

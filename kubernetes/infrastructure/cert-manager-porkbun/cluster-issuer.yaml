@@ -1,0 +1,25 @@
+# Let's Encrypt, proving control of the zone with a DNS-01 TXT record that the
+# Porkbun webhook creates. The Secret holds the same Porkbun keys as server-1's
+# Compose Caddy, which uses the same _acme-challenge name; each side removes
+# only its own TXT value.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-account
+    solvers:
+      - dns01:
+          webhook:
+            groupName: acme.homelab.example
+            solverName: porkbun
+            config:
+              apiKey:
+                name: porkbun-api-credentials
+                key: api-key
+              secretApiKey:
+                name: porkbun-api-credentials
+                key: secret-key
