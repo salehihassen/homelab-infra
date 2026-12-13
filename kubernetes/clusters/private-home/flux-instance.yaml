@@ -16,6 +16,8 @@ spec:
   components:
     - source-controller
     - kustomize-controller
+    # Installs the pinned upstream charts in kubernetes/infrastructure.
+    - helm-controller
   wait: true
   sync:
     name: flux-system
@@ -40,6 +42,13 @@ spec:
           - op: add
             path: /spec/template/spec/containers/0/args/-
             value: --feature-gates=StrictPostBuildSubstitutions=true
+      - target:
+          kind: Deployment
+          name: helm-controller
+        patch: |-
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --no-cross-namespace-refs=true
       - target:
           kind: GitRepository
           name: flux-system
@@ -88,3 +97,4 @@ spec:
                   values:
                     - source-controller
                     - kustomize-controller
+                    - helm-controller

@@ -24,9 +24,9 @@ a replacement on another node and both relays reach whichever is ready.
 
 | What | Where | How it changes |
 |---|---|---|
-| cert-manager | `kubernetes/infrastructure/cert-manager`, from `scripts/render-cert-manager.sh` | pull request |
-| Porkbun DNS-01 webhook, Let's Encrypt `ClusterIssuer` | `kubernetes/infrastructure/cert-manager-porkbun` (chart values in `values.yaml`, same script) | pull request |
-| Envoy Gateway controller, Gateway API CRDs | `kubernetes/infrastructure/envoy-gateway`, from `scripts/render-envoy-gateway.sh` | pull request |
+| cert-manager | `kubernetes/infrastructure/cert-manager` (HelmRelease) | pull request |
+| Porkbun DNS-01 webhook, Let's Encrypt `ClusterIssuer` | `kubernetes/infrastructure/cert-manager-porkbun` (HelmRelease) | pull request |
+| Envoy Gateway controller, Gateway API CRDs | `kubernetes/infrastructure/envoy-gateway` (HelmRelease) | pull request |
 | Proxies, Service IP, `Gateway`, wildcard `Certificate` | `kubernetes/infrastructure/gateway` | pull request |
 | One route per site | `httproute.yaml` in the app's folder | pull request |
 | The zone name (`PRIVATE_ZONE`) | Secret `flux-system/cluster-settings`, by hand | `kubectl`, then Flux reconciles |
@@ -42,12 +42,24 @@ cert-manager renews the certificate about 30 days before it expires and Envoy
 loads the new one without a restart. The certificate lives in etcd, so a new
 proxy replica serves immediately and orders nothing.
 
-The webhook is octabits-io/cert-manager-webhook-porkbun, pinned by chart
-checksum and image digest. A local mirror of its repository is in
-`~/mirrors/cert-manager-webhook-porkbun` on the admin workstation. Before
-bumping it, read what changed in `internal/porkbun` and `internal/solver`: it
-should call only `api.porkbun.com`, and create and delete only TXT records
-holding its own challenge value.
+Flux's helm-controller installs the three upstream charts. Each comes from an
+`OCIRepository` pinned by digest, and every image it runs is pinned by digest
+in the release's values, so nothing changes until a pull request changes a
+digest. Validation pulls the same charts, renders them and checks the images.
+
+| Chart | Source repository | Chart registry |
+|---|---|---|
+| cert-manager | https://github.com/cert-manager/cert-manager | `oci://quay.io/jetstack/charts/cert-manager` |
+| Porkbun webhook | https://github.com/octabits-io/cert-manager-webhook-porkbun | `oci://ghcr.io/octabits-io/charts/cert-manager-webhook-porkbun` |
+| Envoy Gateway | https://github.com/envoyproxy/gateway | `oci://docker.io/envoyproxy/gateway-helm` |
+
+To upgrade one, find the new chart's digest
+(`helm pull oci://<registry> --version <version>` prints it) and the new image
+digests, update `release.yaml`, and read the upstream changes. For the webhook,
+read what changed in `internal/porkbun` and `internal/solver`: it should call
+only `api.porkbun.com`, and create and delete only TXT records holding its own
+challenge value. A local mirror of its repository is in
+`~/mirrors/cert-manager-webhook-porkbun` on the admin workstation.
 
 ## Adding a site
 

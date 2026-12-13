@@ -1,0 +1,10 @@
+# Holds the hand-made Porkbun Secret and the ACME account key.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

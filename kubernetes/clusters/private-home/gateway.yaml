@@ -1,5 +1,6 @@
 # The cluster's HTTPS entry point: certificates from cert-manager, served by
-# Envoy Gateway (docs/kubernetes/gateway.md). Create the Porkbun Secret and
+# Envoy Gateway (docs/kubernetes/gateway.md). The first three install pinned
+# upstream charts through HelmReleases. Create the Porkbun Secret and
 # add PRIVATE_ZONE to cluster-settings first.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

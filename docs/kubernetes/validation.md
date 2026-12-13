@@ -33,9 +33,13 @@ are from the earlier StatefulSet run.
   superuser access, a retained local StorageClass, and app roles and databases
   that take passwords from Secrets and are retained when removed from Git.
 - Operator and public-root renders are validated against pinned operator and
-  Flux schemas. Contracts require the exact two selected Flux controllers,
+  Flux schemas. Contracts require the source and Kustomize controllers (plus
+  the Helm controller where a cluster installs pinned charts),
   operator-only ownership of the source/root/controllers/namespace, retained
   SOPS references, internal Services and read-only dashboard configuration.
+- Each HelmRelease installs a chart from an `OCIRepository` pinned by digest.
+  Validation pulls that chart, renders it with the release's values, checks
+  its images are pinned by digest and uses its CRDs as schemas.
 - Runbook Bash examples pass syntax checks and relative documentation links
   resolve. Existing host Compose definitions are unchanged from the base branch.
 

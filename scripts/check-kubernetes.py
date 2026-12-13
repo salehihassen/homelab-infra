@@ -2,25 +2,36 @@
 """Safety rules for kubernetes/ and the K3s config example.
 
 Every rule is one `check(condition, message)` line. Folders are rendered with
-kustomize; nothing contacts a cluster. Run through scripts/validate-kubernetes.sh.
+kustomize, and HelmReleases with helm from their pinned charts (downloaded once,
+then cached); nothing contacts a cluster. Run through scripts/validate-kubernetes.sh.
 
   python3 scripts/check-kubernetes.py                       # run the rules
   python3 scripts/check-kubernetes.py --export-schemas DIR  # CRD schemas for kubeconform
 """
 import argparse
 from functools import cache
+import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|CLIENT_URL")
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "homelab-infra/kubernetes"
+# Validation-only schemas for the HelmRelease kind; Flux Operator installs the
+# live CRDs (helm-controller v1.7.1 ships with Flux 2.10.0).
+HELM_CONTROLLER_CRDS = ("https://github.com/fluxcd/helm-controller/releases/download/v1.7.1/helm-controller.crds.yaml",
+                        "74c56f8855e1537e9c694cc2a3453eba4291b1ff3acb18b0e62ab007aeda5022")
 failures = []
 
 
@@ -34,6 +45,52 @@ def render(path):
     out = subprocess.run(["kustomize", "build", str(ROOT / path)],
                          check=True, capture_output=True, text=True).stdout
     return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+def download(url, checksum):
+    dest = CACHE / "downloads" / checksum
+    if not dest.exists():
+        data = urllib.request.urlopen(url).read()
+        if hashlib.sha256(data).hexdigest() != checksum:
+            sys.exit(f"{url}: checksum mismatch")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    return dest.read_text()
+
+
+@cache
+def helm_template(url, digest, name, namespace, values):
+    chart = CACHE / "charts" / f"{digest.removeprefix('sha256:')}.tgz"
+    if not chart.exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            # helm checks the pulled chart against the digest.
+            subprocess.run(["helm", "pull", f"{url}@{digest}", "--destination", tmp],
+                           check=True, capture_output=True)
+            chart.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(next(Path(tmp).glob("*.tgz")), chart)
+    out = subprocess.run(["helm", "template", name, str(chart), "--namespace", namespace,
+                          "--kube-version", "1.37.0", "--include-crds", "--values", "-"],
+                         input=values, check=True, capture_output=True, text=True).stdout
+    return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+@cache
+def charts(path):
+    """What each HelmRelease in a folder installs, rendered from its pinned chart."""
+    docs = render(path)
+    sources = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in of_kind(docs, "OCIRepository")}
+    rendered = []
+    for release in of_kind(docs, "HelmRelease"):
+        meta, spec = release["metadata"], release["spec"]
+        ref = spec.get("chartRef", {})
+        source = sources.get((meta["namespace"], ref.get("name"))) if ref.get("kind") == "OCIRepository" else None
+        pin = (source or {}).get("spec", {}).get("ref", {})
+        check(set(pin) == {"digest"}, f"{path} {label(release)}: install a chart from an OCIRepository "
+                                      "in its own folder and namespace, pinned by digest only")
+        if set(pin) == {"digest"}:
+            rendered += helm_template(source["spec"]["url"], pin["digest"], meta["name"], meta["namespace"],
+                                      yaml.safe_dump(spec.get("values", {})))
+    return tuple(rendered)
 
 
 def folders(parent):
@@ -83,8 +140,10 @@ def check_flux_root(cluster):
     spec = instance["spec"]
     check(annotation(instance, "kustomize.toolkit.fluxcd.io/prune") == "disabled",
           f"{where}: a bad commit must not be able to prune (uninstall) Flux")
-    check(set(spec["components"]) == {"source-controller", "kustomize-controller"},
-          f"{where}: install only the source and kustomize controllers")
+    controllers = set(spec["components"])
+    check({"source-controller", "kustomize-controller"} <= controllers
+          <= {"source-controller", "kustomize-controller", "helm-controller"},
+          f"{where}: install only the source, kustomize and (optionally) helm controllers")
     check(spec["sync"]["ref"] == "refs/heads/main" and spec["sync"]["path"] == f"./{cluster}",
           f"{where}: sync main from ./{cluster}")
     check(not of_kind(docs, "GitRepository"),
@@ -92,11 +151,18 @@ def check_flux_root(cluster):
     check([d["metadata"]["name"] for d in of_kind(docs, "Deployment")] == ["flux-operator"],
           f"{where}: Flux controllers come from the FluxInstance, not from Git")
 
-    patch = {p["target"]["kind"]: yaml.safe_load(p["patch"]) for p in spec["kustomize"]["patches"]}
-    flags = {op["value"] for op in patch["Deployment"]}
-    check({"--no-cross-namespace-refs=true", "--no-remote-bases=true"} <= flags,
+    patch = {(p["target"]["kind"], p["target"]["name"]): yaml.safe_load(p["patch"])
+             for p in spec["kustomize"]["patches"]}
+
+    def flags(controller):
+        return {op["value"] for op in patch.get(("Deployment", controller), [])}
+    check({"--no-cross-namespace-refs=true", "--no-remote-bases=true"} <= flags("kustomize-controller"),
           f"{where}: keep the kustomize-controller restrictions")
-    sparse = next(op["value"] for op in patch["GitRepository"] if op["path"] == "/spec/sparseCheckout")
+    if "helm-controller" in controllers:
+        check("--no-cross-namespace-refs=true" in flags("helm-controller"),
+              f"{where}: keep the helm-controller restrictions")
+    sparse = next(op["value"] for op in patch[("GitRepository", "flux-system")]
+                  if op["path"] == "/spec/sparseCheckout")
 
     children = {k["metadata"]["name"]: k["spec"] for k in of_kind(docs, "Kustomization")}
     for name, child in children.items():
@@ -111,8 +177,8 @@ def check_flux_root(cluster):
                      if p["spec"]["podSelector"].get("matchLabels", {}).get("app.kubernetes.io/name") == "flux-operator")
     check(dashboard["spec"].get("ingress") == [],
           f"{where}: the Mission Control dashboard takes no Pod ingress (port-forward or host Caddy only)")
-    shared = patch["NetworkPolicy"][0]["value"]["matchExpressions"][0]["values"]
-    check(set(shared) == {"source-controller", "kustomize-controller"},
+    shared = patch[("NetworkPolicy", "allow-egress|allow-scraping")][0]["value"]["matchExpressions"][0]["values"]
+    check(set(shared) == controllers,
           f"{where}: Flux's shared network allowances must not include the dashboard")
 
 
@@ -191,18 +257,21 @@ def check_postgres(path="kubernetes/databases/postgres"):
 
 
 def check_infrastructure_images(path):
-    docs = render(path)
+    docs = render(path) + charts(path)
     images = [(label(d), c["image"]) for d in of_kind(docs, "Deployment") + of_kind(docs, "Job")
-              for c in pod_spec(d)["containers"]]
-    # Images Envoy Gateway's controller starts: the proxies, and its
-    # shutdown-manager sidecar.
+              for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]]
+    # Images Envoy Gateway's controller starts: the proxies, their
+    # shutdown-manager sidecar, and the rate limiter.
     for proxy in of_kind(docs, "EnvoyProxy"):
         deployment = proxy["spec"]["provider"]["kubernetes"].get("envoyDeployment", {})
         images.append((label(proxy), deployment.get("container", {}).get("image", "the default image")))
     for config in of_kind(docs, "ConfigMap"):
         if config["metadata"]["name"] == "envoy-gateway-config":
             settings = yaml.safe_load(config["data"]["envoy-gateway.yaml"])
-            images.append((label(config), settings["provider"]["kubernetes"]["shutdownManager"]["image"]))
+            provider = settings["provider"]["kubernetes"]
+            images.append((label(config), provider["shutdownManager"]["image"]))
+            if "rateLimitDeployment" in provider:
+                images.append((label(config), provider["rateLimitDeployment"]["container"]["image"]))
     for where, image in images:
         check(DIGEST.search(image), f"{path} {where}: pin {image} by digest")
 
@@ -280,18 +349,19 @@ def check_no_unresolved_variables(path):
 
 
 def export_schemas(directory):
-    for path in ["kubernetes/schemas/flux-2.10.0-crds.yaml",
-                 "kubernetes/infrastructure/flux-operator/operator.yaml",
-                 "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
-                 "kubernetes/infrastructure/kubevirt/operator.yaml",
-                 "kubernetes/infrastructure/cert-manager/cert-manager.yaml",
-                 "kubernetes/infrastructure/envoy-gateway/install.yaml",
-                 "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]:
-        for doc in yaml.safe_load_all((ROOT / path).read_text()):
-            if doc and doc["kind"] == "CustomResourceDefinition":
-                for version in doc["spec"]["versions"]:
-                    name = f'{doc["spec"]["names"]["kind"].lower()}_{version["name"]}.json'
-                    (directory / name).write_text(json.dumps(version["schema"]["openAPIV3Schema"]))
+    docs = [d for path in ["kubernetes/schemas/flux-2.10.0-crds.yaml",
+                           "kubernetes/infrastructure/flux-operator/operator.yaml",
+                           "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
+                           "kubernetes/infrastructure/kubevirt/operator.yaml",
+                           "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]
+            for d in yaml.safe_load_all((ROOT / path).read_text())]
+    docs += yaml.safe_load_all(download(*HELM_CONTROLLER_CRDS))
+    docs += [d for path in folders("kubernetes/infrastructure") for d in charts(path)]
+    for doc in docs:
+        if doc and doc["kind"] == "CustomResourceDefinition":
+            for version in doc["spec"]["versions"]:
+                name = f'{doc["spec"]["names"]["kind"].lower()}_{version["name"]}.json'
+                (directory / name).write_text(json.dumps(version["schema"]["openAPIV3Schema"]))
 
 
 def main():

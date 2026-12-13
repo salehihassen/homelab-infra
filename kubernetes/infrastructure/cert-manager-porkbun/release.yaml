@@ -1,0 +1,40 @@
+# https://github.com/octabits-io/cert-manager-webhook-porkbun, reviewed at its
+# v2.0.11 tag: it calls only api.porkbun.com, and creates and deletes only the
+# TXT records holding its own challenge value. Pinned by chart and image digest.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: porkbun-webhook
+  namespace: cert-manager
+spec:
+  interval: 1h
+  url: oci://ghcr.io/octabits-io/charts/cert-manager-webhook-porkbun
+  ref:
+    digest: sha256:9306c1f1281ef74daa7884ff0833d6321333877ece1ab5371d5c5c7cb1a36c30
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: porkbun-webhook
+  namespace: cert-manager
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: porkbun-webhook
+  values:
+    fullnameOverride: porkbun-webhook
+    # The API group cert-manager calls the solver through. Must match the
+    # ClusterIssuer's solver groupName.
+    groupName: acme.homelab.example
+    image:
+      tag: "2.0.11"
+      digest: sha256:f59de76f25591f8130d73fc2fae9e71a645f8c579ed0e3829955699dc07d40a3
+    rbac:
+      secretAccess:
+        # The only Secret the webhook may read (created by hand, see
+        # docs/kubernetes/gateway.md).
+        secretNames: [porkbun-api-credentials]
