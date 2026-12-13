@@ -64,7 +64,7 @@ in
       linkConfig.Unmanaged = true;
     };
 
-    # A plain TCP relay to the Caddy Service: TLS ends in Caddy, and Pods
+    # A plain TCP relay to the Envoy Service: TLS ends in Envoy, and Pods
     # need no host network or privileged port. FreeBind lets the socket
     # start before Tailscale has its addresses.
     systemd.sockets.homelab-ingress = lib.mkIf (ingress.listenAddresses != [ ]) {

@@ -191,9 +191,20 @@ def check_postgres(path="kubernetes/databases/postgres"):
 
 
 def check_infrastructure_images(path):
-    for deployment in of_kind(render(path), "Deployment"):
-        for c in pod_spec(deployment)["containers"]:
-            check(DIGEST.search(c["image"]), f"{path} {label(deployment)}: pin {c['image']} by digest")
+    docs = render(path)
+    images = [(label(d), c["image"]) for d in of_kind(docs, "Deployment") + of_kind(docs, "Job")
+              for c in pod_spec(d)["containers"]]
+    # Images Envoy Gateway's controller starts: the proxies, and its
+    # shutdown-manager sidecar.
+    for proxy in of_kind(docs, "EnvoyProxy"):
+        deployment = proxy["spec"]["provider"]["kubernetes"].get("envoyDeployment", {})
+        images.append((label(proxy), deployment.get("container", {}).get("image", "the default image")))
+    for config in of_kind(docs, "ConfigMap"):
+        if config["metadata"]["name"] == "envoy-gateway-config":
+            settings = yaml.safe_load(config["data"]["envoy-gateway.yaml"])
+            images.append((label(config), settings["provider"]["kubernetes"]["shutdownManager"]["image"]))
+    for where, image in images:
+        check(DIGEST.search(image), f"{path} {where}: pin {image} by digest")
 
 
 def check_twenty():
@@ -252,7 +263,7 @@ def substituted_folders():
     return {k["spec"]["path"].removeprefix("./")
             for cluster in folders("kubernetes/clusters")
             for k in of_kind(render(cluster), "Kustomization")
-            if any(s["name"] == "cluster-settings" for s in k["spec"].get("postBuild", {}).get("substituteFrom", []))}
+            if any((s["kind"], s["name"]) == ("Secret", "cluster-settings") for s in k["spec"].get("postBuild", {}).get("substituteFrom", []))}
 
 
 def check_no_unresolved_variables(path):

@@ -24,14 +24,14 @@ patches:
       kind: Namespace
       name: cert-manager
     patch: |-
-      - op: add
-        path: /metadata/labels
-        value:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: cert-manager
+        labels:
           pod-security.kubernetes.io/enforce: restricted
           pod-security.kubernetes.io/enforce-version: v1.37
-      - op: add
-        path: /metadata/annotations
-        value:
+        annotations:
           kustomize.toolkit.fluxcd.io/prune: disabled
   # Check the DNS-01 record through public resolvers, as Let's Encrypt does,
   # rather than the cluster's DNS.

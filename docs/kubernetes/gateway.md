@@ -93,6 +93,11 @@ Label the ingress nodes `homelab.example/ingress=true`, set
 `just deploy` it. A new ingress node also needs its Flannel address in the
 `relays-to-envoy` policy.
 
+Flux's `gateway` Kustomization is Ready once the certificate is issued; the
+proxies may take a little longer. Check
+`kubectl --context private-home -n envoy-gateway-system get gateway,deploy,svc`
+shows the Gateway `PROGRAMMED` and both proxies ready.
+
 Before changing DNS, test through each node:
 `curl --resolve speak.<zone>:443:<node-tailscale-ip> https://speak.<zone>/health`.
 From an ingress node itself, `curl --resolve speak.<zone>:443:10.43.80.21 ...`
@@ -109,6 +114,7 @@ above, then remove Caddy:
 
 ```bash
 kubectl --context private-home delete namespace caddy
+kubectl --context private-home -n speakable delete networkpolicy caddy-to-speakable
 ```
 
 The relays, node labels and DNS records stay. The `caddy-porkbun` GHCR package
