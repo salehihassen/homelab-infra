@@ -21,6 +21,10 @@ CONFIG_HOME = xdg_home("XDG_CONFIG_HOME", ".config")
 CONFIG = CONFIG_HOME / "agent-otel"
 STATE = xdg_home("XDG_STATE_HOME", ".local/state") / "agy-otel"
 DAY = 86400 * 10**9
+CONTENT_LIMIT = 8192
+TOOL_CONTENT_LIMIT = 32
+CONTENT_SETTLE_NS = 15 * 10**9
+TRANSCRIPT_READ_LIMIT = 2 * 1024 * 1024
 EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "PostToolUse", "Stop")
 
 
@@ -34,6 +38,11 @@ def database():
         CREATE TABLE IF NOT EXISTS outbox (
             id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, signal TEXT, data TEXT
         );
+        CREATE TABLE IF NOT EXISTS outbox_content (
+            id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS outbox_content_cleanup AFTER DELETE ON outbox
+        BEGIN DELETE FROM outbox_content WHERE id = OLD.id; END;
     """)
     return db
 
@@ -47,9 +56,31 @@ def resource():
     return {"attributes": attrs({"service.name": "agy", "host.name": host, "harness": "agy"})}
 
 
-def enqueue(db, now, signal, payload):
-    db.execute("INSERT INTO outbox(created, signal, data) VALUES (?, ?, ?)",
-               (now, signal, json.dumps(payload)))
+def prune_outbox(db, now):
+    db.execute("DELETE FROM outbox WHERE created < ?", (now - DAY,))
+    db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
+
+
+def enqueue(db, now, signal, payload, content=None):
+    row = db.execute("INSERT INTO outbox(created, signal, data) VALUES (?, ?, ?)",
+                     (now, signal, json.dumps(payload)))
+    if content:
+        db.execute("INSERT INTO outbox_content VALUES (?, ?, ?)", (row.lastrowid, *content))
+    prune_outbox(db, now)
+
+
+def cli_transcript(session):
+    return (Path.home() / ".gemini/antigravity-cli/brain" / session
+            / ".system_generated/logs/transcript.jsonl")
+
+
+def content_text(value):
+    import re
+
+    # Redact complete and already-truncated keys before clipping for OTLP.
+    value = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+                   "[REDACTED:private-key]", value, flags=re.DOTALL)
+    return value[:CONTENT_LIMIT]
 
 
 def span(turn, name, start, end, attributes, parent=None, failed=False):
@@ -65,11 +96,15 @@ def span(turn, name, start, end, attributes, parent=None, failed=False):
     return result
 
 
-def record(event):
+def record(event, capture_content=False):
     name = event.get("hookEventName")
     if name not in EVENTS:
         return
     session = str(UUID(event["conversationId"]))
+    transcript = cli_transcript(session)
+    capture_content = (capture_content and os.environ.get("AGY_OTEL_CAPTURE_CONTENT") != "0"
+                       and event.get("transcriptPath") in (
+                           str(transcript), str(transcript.with_name("transcript_full.jsonl"))))
     now = time.time_ns()
     common = {"conversation.id": session, "langfuse.session.id": session}
     with closing(database()) as db, db:
@@ -91,6 +126,9 @@ def record(event):
         if name == "PreInvocation" and (not turn or now - turn["start"] > DAY or restarted):
             turn = {"trace": secrets.token_hex(16), "root": secrets.token_hex(8),
                     "start": now, "invocations": {}, "children": []}
+            initial_steps = event.get("initialNumSteps")
+            if capture_content and type(initial_steps) is int and initial_steps > 0:
+                turn["prompt_step"] = initial_steps - 1
         if not turn:
             return
         model = str(event.get("modelName", ""))[:100]
@@ -113,9 +151,16 @@ def record(event):
             # completion so telemetry does not participate in authorization.
             tool = event.get("toolCall") or {}
             tool_name = str(tool.get("name", "unknown"))[:100]
+            details = {**common, "gen_ai.tool.name": tool_name, "langfuse.observation.type": "tool"}
+            if capture_content and "prompt_step" in turn and turn.get("content_tools", 0) < TOOL_CONTENT_LIMIT:
+                turn["content_tools"] = turn.get("content_tools", 0) + 1
+                step = event.get("stepIdx")
+                if type(step) is int and step > turn["prompt_step"]:
+                    details["agy.step_index"] = str(step)
+                if isinstance(tool.get("args"), dict):
+                    details["langfuse.observation.input"] = content_text(json.dumps(tool["args"], ensure_ascii=False))
             turn["children"].append(span(
-                turn, "tool " + tool_name, now, now,
-                {**common, "gen_ai.tool.name": tool_name, "langfuse.observation.type": "tool"},
+                turn, "tool " + tool_name, now, now, details,
                 turn["root"], bool(event.get("error")),
             ))
         if name == "Stop":
@@ -123,10 +168,12 @@ def record(event):
                         {**common, "agy.termination_reason": reason, "gen_ai.request.model": model},
                         failed=bool(event.get("error")) or reason == "ERROR")
             root["spanId"] = turn["root"]
-            enqueue(db, now, "traces", {"resourceSpans": [{
+            payload = {"resourceSpans": [{
                 "resource": resource(),
                 "scopeSpans": [{"spans": [root, *turn["children"]]}],
-            }]})
+            }]}
+            content = (session, turn["prompt_step"]) if capture_content and "prompt_step" in turn else None
+            enqueue(db, now, "traces", payload, content)
             db.execute("DELETE FROM turns WHERE session = ?", (session,))
         else:
             db.execute("INSERT OR REPLACE INTO turns VALUES (?, ?, ?)",
@@ -268,22 +315,107 @@ def sender(endpoint, credential):
     return send
 
 
+def add_transcript_content(payload, session, prompt_step):
+    from datetime import datetime
+    from stat import S_ISREG
+
+    spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    root = spans[0]
+    stopped = int(root["endTimeUnixNano"]) // 10**9
+    transcript = cli_transcript(str(UUID(session)))
+    if transcript.resolve() != transcript:
+        return
+    try:
+        fd = os.open(transcript, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not S_ISREG(info.st_mode):
+                return
+            offset = max(0, info.st_size - TRANSCRIPT_READ_LIMIT)
+            handle.seek(offset)
+            lines = handle.read(TRANSCRIPT_READ_LIMIT).splitlines()
+            if offset:
+                lines = lines[1:]
+    except OSError:
+        return
+
+    rows = []
+    for line in lines:
+        try:
+            step = json.loads(line)
+            index = step["step_index"]
+            created = int(datetime.fromisoformat(step["created_at"].replace("Z", "+00:00")).timestamp())
+            if type(index) is int and index >= prompt_step and created <= stopped + 2:
+                rows.append(step)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            continue
+    if not rows:
+        return
+    first = rows[0]
+    if (first["step_index"] != prompt_step or first.get("type") != "USER_INPUT"
+            or first.get("source") != "USER_EXPLICIT"):
+        return
+    prompt = first.get("content")
+    if isinstance(prompt, str):
+        request = prompt.removeprefix("<USER_REQUEST>\n").rsplit("\n</USER_REQUEST>", 1)[0]
+        root["attributes"].extend(attrs({"langfuse.observation.input": content_text(request)}))
+
+    reply = None
+    tool_results = {}
+    for step in rows[1:]:
+        if step.get("type") == "USER_INPUT":
+            break
+        if step.get("source") != "MODEL":
+            continue
+        content = step.get("content") or step.get("error")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if step.get("type") == "PLANNER_RESPONSE":
+            reply = content
+        else:
+            tool_results[str(step["step_index"])] = content_text(content)
+    if reply:
+        root["attributes"].extend(attrs({"langfuse.observation.output": content_text(reply)}))
+    for child in spans[1:]:
+        index = next((attr["value"]["stringValue"] for attr in child["attributes"]
+                      if attr["key"] == "agy.step_index"), None)
+        if index in tool_results:
+            child["attributes"].extend(attrs({"langfuse.observation.output": tool_results[index]}))
+
+
 def drain():
     import urllib.error
 
-    cutoff = time.time_ns() - DAY
+    now = time.time_ns()
+    cutoff = now - DAY
     deadline = time.monotonic() + 40
     with closing(database()) as db:
         with db:
             db.execute("DELETE FROM turns WHERE started < ?", (cutoff,))
-            db.execute("DELETE FROM outbox WHERE created < ?", (cutoff,))
-            db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id DESC LIMIT -1 OFFSET 1000)")
+            prune_outbox(db, now)
         send = sender(configured_endpoint("agy-endpoint"), (CONFIG / "credentials").read_bytes().strip())
-        rows = db.execute("SELECT id, signal, data FROM outbox ORDER BY id LIMIT 100").fetchall()
-        for row_id, signal, data in rows:
+        rows = db.execute("""
+            SELECT outbox.id, signal, data, session, prompt_step
+            FROM outbox LEFT JOIN outbox_content USING (id)
+            WHERE session IS NULL OR created <= ?
+            ORDER BY outbox.id LIMIT 100
+        """, (now - CONTENT_SETTLE_NS,)).fetchall()
+        for row_id, signal, data, session, prompt_step in rows:
             if time.monotonic() >= deadline:
                 break
             try:
+                if signal == "traces":
+                    try:
+                        payload = json.loads(data)
+                        # Discard the marker from earlier test builds.
+                        legacy = payload.pop("_agy_content_session", None)
+                        if legacy is not None:
+                            data = json.dumps(payload)
+                        if session:
+                            add_transcript_content(payload, session, prompt_step)
+                            data = json.dumps(payload)
+                    except Exception:
+                        print(f"Skipping transcript enrichment for trace row {row_id}", file=sys.stderr)
                 send(signal, data)
             except RejectedTelemetry:
                 print(f"Discarding {signal} row {row_id}: OTLP partial rejection", file=sys.stderr)
@@ -312,7 +444,7 @@ def editable_hooks():
     return hooks, config
 
 
-def install(endpoint, host_label):
+def install(endpoint, host_label, capture_content=False):
     explicit_endpoint = endpoint is not None
     import shlex
     import subprocess
@@ -342,6 +474,8 @@ def install(endpoint, host_label):
     program = Path.home() / ".local/lib/agy-otel/agy-otel.py"
     invocation = [str(entrypoint)] if packaged else [str(interpreter), str(program)]
     command = f"{shell_env} {shlex.join(invocation)} hook"
+    if capture_content:
+        command += " --capture-content"
     handler = {"type": "command", "command": command, "timeout": 2}
     config["agent-otel"] = {
         event: [{"matcher": "*", "hooks": [handler]}] if event.endswith("ToolUse") else [handler]
@@ -413,7 +547,11 @@ def main():
     parser.add_argument("action", choices=("hook", "drain", "install", "configure"))
     parser.add_argument("--endpoint", help="HTTPS OTLP base URL")
     parser.add_argument("--host-label", help="source label, defaults to the machine hostname")
+    parser.add_argument("--capture-content", action="store_true",
+                        help="include agy prompts, replies and tool content in Langfuse")
     args = parser.parse_args()
+    if args.capture_content and args.action not in ("install", "hook"):
+        parser.error("--capture-content applies only to install and hook")
     if args.action not in ("install", "configure") and (args.endpoint or args.host_label):
         parser.error("--endpoint and --host-label apply only to install and configure")
     if args.host_label is not None:
@@ -423,7 +561,7 @@ def main():
             parser.error("host label must use only letters, numbers, dots, underscores or hyphens")
     if args.action == "hook":
         try:
-            record(json.load(sys.stdin))
+            record(json.load(sys.stdin), args.capture_content)
         except Exception:
             # Telemetry cannot change the outcome of a user turn.
             pass
@@ -435,7 +573,7 @@ def main():
 
     try:
         if args.action == "install":
-            install(args.endpoint, args.host_label)
+            install(args.endpoint, args.host_label, args.capture_content)
         elif args.action == "configure":
             configure(args.endpoint, args.host_label)
         else:
