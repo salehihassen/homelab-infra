@@ -18,8 +18,10 @@ Setup:
    into `template.sensor`.
 3. Run HA's `check_config`, then reload `template` and `command_line`.
 
-Failures retain the last sample; entities expire after 45 minutes. Epoch reset
-times are unavailable. If authentication fails, sign in again on the host.
+If the CLI omits a reset time or reports null or the Unix epoch, only that
+reset sensor is unavailable. Percentages and other reset times still update.
+Malformed timestamps and invalid quotas retain the previous sample, which
+expires after 45 minutes. If authentication fails, sign in again on the host.
 
 Rollback: remove these config entries and the dedicated SSH authorization/key,
 then reload both integrations. Dashboards remain UI-managed.
