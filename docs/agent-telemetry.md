@@ -202,9 +202,12 @@ label differs from the hostname. Rerun the same command from an updated checkout
 to upgrade.
 
 The installer checks both OTLP paths, installs the sender, enables its timer,
-and merges the `agent-otel` hook into `~/.gemini/config/hooks.json`. The hook
-file must be writable. The sender follows `XDG_CONFIG_HOME` and
-`XDG_STATE_HOME` when set. Start or resume a conversation in a new CLI process. In Langfuse, filter by `harness:agy` and the source host under **User**.
+and merges the `agent-otel` hook into `~/.gemini/config/hooks.json` as well as
+any T3 Code Antigravity provider directories under
+`~/.t3/userdata/providers/antigravity/` (or `$T3CODE_HOME` when set). Each hook
+file must be writable. The sender follows `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+and `T3CODE_HOME` when set. Start or resume a conversation in a new CLI or T3
+Code ACP process. In Langfuse, filter by `harness:agy` and the source host under **User**.
 Each completed turn is a trace under the conversation ID, with invocation
 intervals and tool-completion observations. In Loki, query
 `{service_name="agy", host_name="<machine>"}` for session starts and turn stops. The Grafana **Agents** dashboard does not
@@ -215,9 +218,10 @@ intervals can include tool execution, and tool observations record completion
 time. To also capture prompts, final replies, tool arguments and tool results
 in Langfuse, install with `agent-otel install --capture-content` or append
 `--capture-content` to the Python install command above. The option applies
-to new Antigravity CLI turns and matches the prompt by its transcript step
+to new Antigravity CLI and ACP (including T3 Code) turns (`antigravity-cli`
+and `antigravity-acp`) and matches the prompt by its transcript step
 number. The global hook still records lifecycle metadata for other launchers.
-Set `AGY_OTEL_CAPTURE_CONTENT=0` for a metadata-only CLI process. Content traces wait at least 15 seconds for the transcript to
+Set `AGY_OTEL_CAPTURE_CONTENT=0` for a metadata-only process. Content traces wait at least 15 seconds for the transcript to
 settle. It skips system messages and thinking, caps each field at 8,192
 characters, and captures content for up to 32 tools per turn. The compact
 transcript may already truncate fields. If the turn falls outside the last
@@ -237,8 +241,9 @@ collector acknowledgment is lost.
 
 To troubleshoot delivery, run `systemctl --user start agy-otel.service` and
 inspect `journalctl --user -u agy-otel.service`. To undo the installation,
-disable and stop `agy-otel.timer`, remove only the `agent-otel` entry from the
-hooks file, and remove the installed sender and both `agy-otel` unit files.
+disable and stop `agy-otel.timer`, remove only the `agent-otel` entry from each
+`hooks.json` file (`~/.gemini/config/hooks.json` and any T3 Code provider
+`config/hooks.json`), and remove the installed sender and both `agy-otel` unit files.
 Run `systemctl --user daemon-reload` after removing the units. To remove agy’s
 saved settings and queued telemetry, delete `agy-endpoint` and `agy-host` from
 the agent telemetry config directory and remove the `agy-otel` state directory.

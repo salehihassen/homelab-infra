@@ -25,6 +25,8 @@ CONTENT_LIMIT = 8192
 TOOL_CONTENT_LIMIT = 32
 CONTENT_SETTLE_NS = 15 * 10**9
 TRANSCRIPT_READ_LIMIT = 2 * 1024 * 1024
+APP_DATA_DIRS = ("antigravity-cli", "antigravity-acp")
+TRANSCRIPT_NAMES = ("transcript.jsonl", "transcript_full.jsonl")
 EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "PostToolUse", "Stop")
 
 
@@ -39,11 +41,21 @@ def database():
             id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, signal TEXT, data TEXT
         );
         CREATE TABLE IF NOT EXISTS outbox_content (
-            id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL
+            id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL,
+            transcript_path TEXT
         );
         CREATE TRIGGER IF NOT EXISTS outbox_content_cleanup AFTER DELETE ON outbox
         BEGIN DELETE FROM outbox_content WHERE id = OLD.id; END;
     """)
+    columns = {row[1] for row in db.execute("PRAGMA table_info(outbox_content)")}
+    if "transcript_path" not in columns:
+        try:
+            with db:
+                db.execute("ALTER TABLE outbox_content ADD COLUMN transcript_path TEXT")
+        except sqlite3.OperationalError:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(outbox_content)")}
+            if "transcript_path" not in columns:
+                raise
     return db
 
 
@@ -65,13 +77,61 @@ def enqueue(db, now, signal, payload, content=None):
     row = db.execute("INSERT INTO outbox(created, signal, data) VALUES (?, ?, ?)",
                      (now, signal, json.dumps(payload)))
     if content:
-        db.execute("INSERT INTO outbox_content VALUES (?, ?, ?)", (row.lastrowid, *content))
+        session, prompt_step, transcript_path = content
+        db.execute(
+            "INSERT INTO outbox_content(id, session, prompt_step, transcript_path) VALUES (?, ?, ?, ?)",
+            (row.lastrowid, session, prompt_step, transcript_path),
+        )
     prune_outbox(db, now)
+
+
+def t3_antigravity_root():
+    return xdg_home("T3CODE_HOME", ".t3") / "userdata/providers/antigravity"
+
+
+def t3_gemini_dirs():
+    root = t3_antigravity_root()
+    if not root.is_dir() or root.is_symlink():
+        return []
+    return [
+        entry for entry in sorted(root.iterdir())
+        if not entry.is_symlink() and entry.is_dir()
+        and ((entry / "config").is_dir() or (entry / "antigravity-acp").is_dir())
+    ]
 
 
 def cli_transcript(session):
     return (Path.home() / ".gemini/antigravity-cli/brain" / session
             / ".system_generated/logs/transcript.jsonl")
+
+
+def allowed_transcript(session, transcript_path):
+    if not isinstance(transcript_path, str) or not transcript_path:
+        return None
+    session = str(UUID(session))
+    path = Path(transcript_path)
+    if not path.is_absolute() or path.name not in TRANSCRIPT_NAMES:
+        return None
+    parts = path.parts
+    if len(parts) < 7:
+        return None
+    app_data_dir, brain, sid, sysgen, logs, _ = parts[-6:]
+    if (app_data_dir not in APP_DATA_DIRS or brain != "brain"
+            or sid != session or sysgen != ".system_generated" or logs != "logs"):
+        return None
+    gemini_dir = Path(*parts[:-6])
+    default_dir = Path.home() / ".gemini"
+    t3_root = t3_antigravity_root()
+    is_default = gemini_dir == default_dir
+    is_t3 = (gemini_dir.parent == t3_root
+             and gemini_dir.name not in ("", ".", "..")
+             and not gemini_dir.is_symlink() and gemini_dir.is_dir())
+    if not (is_default or is_t3):
+        return None
+    compact = gemini_dir / app_data_dir / "brain" / session / ".system_generated/logs/transcript.jsonl"
+    if transcript_path not in (str(compact), str(compact.with_name("transcript_full.jsonl"))):
+        return None
+    return compact
 
 
 def content_text(value):
@@ -101,10 +161,9 @@ def record(event, capture_content=False):
     if name not in EVENTS:
         return
     session = str(UUID(event["conversationId"]))
-    transcript = cli_transcript(session)
+    transcript = allowed_transcript(session, event.get("transcriptPath"))
     capture_content = (capture_content and os.environ.get("AGY_OTEL_CAPTURE_CONTENT") != "0"
-                       and event.get("transcriptPath") in (
-                           str(transcript), str(transcript.with_name("transcript_full.jsonl"))))
+                       and transcript is not None)
     now = time.time_ns()
     common = {"conversation.id": session, "langfuse.session.id": session}
     with closing(database()) as db, db:
@@ -129,6 +188,7 @@ def record(event, capture_content=False):
             initial_steps = event.get("initialNumSteps")
             if capture_content and type(initial_steps) is int and initial_steps > 0:
                 turn["prompt_step"] = initial_steps - 1
+                turn["transcript"] = str(transcript)
         if not turn:
             return
         model = str(event.get("modelName", ""))[:100]
@@ -152,7 +212,9 @@ def record(event, capture_content=False):
             tool = event.get("toolCall") or {}
             tool_name = str(tool.get("name", "unknown"))[:100]
             details = {**common, "gen_ai.tool.name": tool_name, "langfuse.observation.type": "tool"}
-            if capture_content and "prompt_step" in turn and turn.get("content_tools", 0) < TOOL_CONTENT_LIMIT:
+            if (capture_content and "prompt_step" in turn
+                    and turn.get("transcript") in (None, str(transcript))
+                    and turn.get("content_tools", 0) < TOOL_CONTENT_LIMIT):
                 turn["content_tools"] = turn.get("content_tools", 0) + 1
                 step = event.get("stepIdx")
                 if type(step) is int and step > turn["prompt_step"]:
@@ -172,7 +234,11 @@ def record(event, capture_content=False):
                 "resource": resource(),
                 "scopeSpans": [{"spans": [root, *turn["children"]]}],
             }]}
-            content = (session, turn["prompt_step"]) if capture_content and "prompt_step" in turn else None
+            content = (
+                (session, turn["prompt_step"], str(transcript))
+                if capture_content and "prompt_step" in turn and turn.get("transcript") in (None, str(transcript))
+                else None
+            )
             enqueue(db, now, "traces", payload, content)
             db.execute("DELETE FROM turns WHERE session = ?", (session,))
         else:
@@ -315,15 +381,17 @@ def sender(endpoint, credential):
     return send
 
 
-def add_transcript_content(payload, session, prompt_step):
+def add_transcript_content(payload, session, prompt_step, transcript_path=None):
     from datetime import datetime
     from stat import S_ISREG
 
     spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     root = spans[0]
     stopped = int(root["endTimeUnixNano"]) // 10**9
-    transcript = cli_transcript(str(UUID(session)))
-    if transcript.resolve() != transcript:
+    session = str(UUID(session))
+    transcript = (allowed_transcript(session, transcript_path)
+                  if transcript_path is not None else cli_transcript(session))
+    if transcript is None or transcript.resolve() != transcript:
         return
     try:
         fd = os.open(transcript, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -395,12 +463,12 @@ def drain():
             prune_outbox(db, now)
         send = sender(configured_endpoint("agy-endpoint"), (CONFIG / "credentials").read_bytes().strip())
         rows = db.execute("""
-            SELECT outbox.id, signal, data, session, prompt_step
+            SELECT outbox.id, signal, data, session, prompt_step, transcript_path
             FROM outbox LEFT JOIN outbox_content USING (id)
             WHERE session IS NULL OR created <= ?
             ORDER BY outbox.id LIMIT 100
         """, (now - CONTENT_SETTLE_NS,)).fetchall()
-        for row_id, signal, data, session, prompt_step in rows:
+        for row_id, signal, data, session, prompt_step, transcript_path in rows:
             if time.monotonic() >= deadline:
                 break
             try:
@@ -412,7 +480,7 @@ def drain():
                         if legacy is not None:
                             data = json.dumps(payload)
                         if session:
-                            add_transcript_content(payload, session, prompt_step)
+                            add_transcript_content(payload, session, prompt_step, transcript_path)
                             data = json.dumps(payload)
                     except Exception:
                         print(f"Skipping transcript enrichment for trace row {row_id}", file=sys.stderr)
@@ -427,10 +495,11 @@ def drain():
                 db.execute("DELETE FROM outbox WHERE id = ?", (row_id,))
 
 
-def editable_hooks():
+def editable_hooks(gemini_dir=None):
     import tempfile
 
-    hooks = (Path.home() / ".gemini/config/hooks.json").resolve()
+    base = Path(gemini_dir) if gemini_dir is not None else Path.home() / ".gemini"
+    hooks = (base / "config/hooks.json").resolve()
     if hooks.is_relative_to("/nix/store"):
         raise ConfigError("hooks.json is managed by Nix; configure it in its owning source")
     text = hooks.read_text().strip() if hooks.exists() else ""
@@ -455,7 +524,13 @@ def install(endpoint, host_label, capture_content=False):
     if not packaged and interpreter.is_relative_to("/nix/store"):
         print("Python points into the Nix store. Rerun the installer before garbage-collecting "
               "this interpreter, or use a persistent profile or uv-managed Python.", file=sys.stderr)
-    hooks, config = editable_hooks()
+    targets = []
+    seen = set()
+    for gemini_dir in [Path.home() / ".gemini", *t3_gemini_dirs()]:
+        hooks, config = editable_hooks(gemini_dir)
+        if hooks not in seen:
+            seen.add(hooks)
+            targets.append((hooks, config))
     endpoint = endpoint or configured_endpoint("agy-endpoint")
     credentials = CONFIG / "credentials"
     credential = writer()
@@ -470,6 +545,9 @@ def install(endpoint, host_label, capture_content=False):
     if host_label:
         atomic_write(CONFIG / "agy-host", host_label + "\n")
     env = {"XDG_CONFIG_HOME": str(CONFIG_HOME), "XDG_STATE_HOME": str(STATE.parent)}
+    t3_home = xdg_home("T3CODE_HOME", ".t3")
+    if t3_home != Path.home() / ".t3":
+        env["T3CODE_HOME"] = str(t3_home)
     shell_env = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
     program = Path.home() / ".local/lib/agy-otel/agy-otel.py"
     invocation = [str(entrypoint)] if packaged else [str(interpreter), str(program)]
@@ -477,7 +555,7 @@ def install(endpoint, host_label, capture_content=False):
     if capture_content:
         command += " --capture-content"
     handler = {"type": "command", "command": command, "timeout": 2}
-    config["agent-otel"] = {
+    agent_otel_hook = {
         event: [{"matcher": "*", "hooks": [handler]}] if event.endswith("ToolUse") else [handler]
         for event in EVENTS
     }
@@ -516,7 +594,9 @@ WantedBy=timers.target
 """)
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", "agy-otel.timer"], check=True)
-    atomic_write(hooks, json.dumps(config, indent=2) + "\n")
+    for hooks, config in targets:
+        config["agent-otel"] = agent_otel_hook
+        atomic_write(hooks, json.dumps(config, indent=2) + "\n")
 
 
 def atomic_write(path, data):
