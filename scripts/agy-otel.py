@@ -27,6 +27,11 @@ CONTENT_SETTLE_NS = 15 * 10**9
 TRANSCRIPT_READ_LIMIT = 2 * 1024 * 1024
 APP_DATA_DIRS = ("antigravity-cli", "antigravity-acp")
 TRANSCRIPT_NAMES = ("transcript.jsonl", "transcript_full.jsonl")
+TOKEN_FIELDS = (
+    ("input_tokens", "gen_ai.usage.input_tokens"),
+    ("output_tokens", "gen_ai.usage.output_tokens"),
+    ("cache_read_tokens", "gen_ai.usage.cache_read_input_tokens"),
+)
 EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "PostToolUse", "Stop")
 
 
@@ -55,7 +60,13 @@ def database():
 
 
 def attrs(values):
-    return [{"key": key, "value": {"stringValue": value}} for key, value in values.items()]
+    result = []
+    for key, value in values.items():
+        if type(value) is int:
+            result.append({"key": key, "value": {"intValue": str(value)}})
+        else:
+            result.append({"key": key, "value": {"stringValue": value}})
+    return result
 
 
 def resource():
@@ -205,15 +216,27 @@ def record(event, capture_content=False):
         if name == "PreInvocation" and len(turn["invocations"]) < 256:
             key = str(event.get("invocationNum", ""))[:80]
             turn["invocations"][key] = now
+            initial_steps = event.get("initialNumSteps")
+            if (capture_content and "prompt_step" in turn and same_transcript(turn, transcript)
+                    and type(initial_steps) is int and initial_steps > turn["prompt_step"]):
+                turn.setdefault("invocation_steps", {})[key] = initial_steps
             turn["last_invocation"] = invocation
         if name == "PostInvocation":
             key = str(event.get("invocationNum", ""))[:80]
             start = turn["invocations"].pop(key, None)
+            start_step = (turn.get("invocation_steps") or {}).pop(key, None)
             # PostInvocation can include tool execution.
             if start is not None and len(turn["children"]) < 256:
+                details = {
+                    **common,
+                    "gen_ai.request.model": model,
+                    "langfuse.observation.type": "generation",
+                }
+                if (capture_content and "prompt_step" in turn and same_transcript(turn, transcript)
+                        and type(start_step) is int and start_step > turn["prompt_step"]):
+                    details["agy.invocation_start_step"] = str(start_step)
                 turn["children"].append(span(
-                    turn, "agy invocation", start, now,
-                    {**common, "gen_ai.request.model": model}, turn["root"],
+                    turn, "agy invocation", start, now, details, turn["root"],
                     bool(event.get("error")),
                 ))
         if name == "PostToolUse" and len(turn["children"]) < 256:
@@ -444,11 +467,20 @@ def add_transcript_content(payload, session, prompt_step, transcript_path=None):
 
     reply = None
     tool_results = {}
+    planner_usage = []
     for step in rows[1:]:
         if step.get("type") == "USER_INPUT":
             break
         if step.get("source") != "MODEL":
             continue
+        if step.get("type") == "PLANNER_RESPONSE":
+            usage = {
+                attr_key: step[field]
+                for field, attr_key in TOKEN_FIELDS
+                if type(step.get(field)) is int and step[field] >= 0
+            }
+            if usage:
+                planner_usage.append((step["step_index"], usage))
         content = step.get("content") or step.get("error")
         if not isinstance(content, str) or not content.strip():
             continue
@@ -458,11 +490,37 @@ def add_transcript_content(payload, session, prompt_step, transcript_path=None):
             tool_results[str(step["step_index"])] = content_text(content)
     if reply:
         root["attributes"].extend(attrs({"langfuse.observation.output": content_text(reply)}))
-    for child in spans[1:]:
-        index = next((attr["value"]["stringValue"] for attr in child["attributes"]
+    invocations = []
+    for order, child in enumerate(spans[1:]):
+        index = next((attr["value"].get("stringValue") for attr in child["attributes"]
                       if attr["key"] == "agy.step_index"), None)
         if index in tool_results:
             child["attributes"].extend(attrs({"langfuse.observation.output": tool_results[index]}))
+        if child.get("name") == "agy invocation":
+            raw_step = next((attr["value"].get("stringValue") for attr in child["attributes"]
+                             if attr["key"] == "agy.invocation_start_step"), None)
+            if raw_step is not None and raw_step.isascii() and raw_step.isdigit():
+                invocations.append((int(raw_step), order, child))
+    if invocations and planner_usage:
+        invocations.sort(key=lambda item: (item[0], item[1]))
+        totals = {}
+        for step_index, usage in planner_usage:
+            target = None
+            for start_step, _, child in invocations:
+                if start_step <= step_index:
+                    target = child
+                else:
+                    break
+            if target is None:
+                continue
+            bucket = totals.setdefault(id(target), (target, {}))[1]
+            for key, count in usage.items():
+                bucket[key] = bucket.get(key, 0) + count
+        for child, usage in totals.values():
+            existing = {attr["key"] for attr in child["attributes"]}
+            fresh = {key: count for key, count in usage.items() if key not in existing}
+            if fresh:
+                child["attributes"].extend(attrs(fresh))
 
 
 def drain():

@@ -74,7 +74,7 @@ What each agent sends:
 | Claude Code | prompt per interaction; model calls with tokens; tool calls with input and output (assistant text is in Loki only) | everything, including assistant responses and cost per request | cost, tokens, sessions, active time, lines changed |
 | Codex | turns, model calls, tool calls by name; no content (Codex keeps content out of spans) | everything: prompts, tool arguments and output, responses | API requests, durations, tool calls |
 | pi (`pi-otel`) | full GenAI trees: messages, tool arguments and results, tokens | lifecycle events | GenAI token and duration histograms, cost |
-| agy | turn and invocation intervals, tool completions, optional prompt/reply and tool content | session starts and turn stops | None |
+| agy | turn and invocation intervals, tool completions, optional prompt/reply, tool content, and per-invocation token usage | session starts and turn stops | None |
 | Scripts | whatever they emit; use `gen_ai.*` or `langfuse.*` attributes for rich views | log records | any OTLP metric |
 
 Prometheus series from agents are per process, and Claude Code's are also per
@@ -221,11 +221,13 @@ currently include agy.
 
 The hooks send model labels, tool names, timing, and outcomes. Invocation
 intervals can include tool execution, and tool observations record completion
-time. To also capture prompts, final replies, tool arguments and tool results
-in Langfuse, install with `agent-otel install --capture-content` or append
-`--capture-content` to the Python install command above. The option applies
+time. To also capture prompts, final replies, tool arguments, tool results, and
+per-invocation token usage (`input_tokens`, `output_tokens`, and
+`cache_read_input_tokens`) in Langfuse, install with
+`agent-otel install --capture-content` or append `--capture-content` to the
+Python install command above. The option applies
 to new Antigravity CLI and ACP (including T3 Code) turns (`antigravity-cli`
-and `antigravity-acp`) and matches the prompt by its transcript step
+and `antigravity-acp`) and matches the prompt and invocations by transcript step
 number. The global hook still records lifecycle metadata for other launchers.
 Set `AGY_OTEL_CAPTURE_CONTENT=0` in a CLI shell (or in T3 Code's Antigravity
 provider environment) for a metadata-only process, or reinstall without
@@ -234,7 +236,7 @@ settle. It skips system messages and thinking, caps each field at 8,192
 characters, and captures content for up to 32 tools per turn. The compact
 transcript may already truncate fields. If the turn falls outside the last
 2 MiB of its transcript before delivery, transcript enrichment is skipped.
-Tokens, cost, and historical turns stay outside this integration. Tool arguments
+Cost and historical turns stay outside this integration. Tool arguments
 can be queued locally. Content reaches the existing collector before redaction,
 which covers common secret formats. Loki continues receiving
 lifecycle metadata. Rerun install without the flag to revert to metadata-only
