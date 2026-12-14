@@ -1,0 +1,100 @@
+# The cluster's HTTPS entry point (docs/kubernetes/gateway.md). Envoy Gateway
+# turns the Gateway into a Deployment of Envoy proxies and a Service, shaped by
+# the EnvoyProxy below. Apps attach with an HTTPRoute in their own folder.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: internal
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        # Stateless: the certificate comes from a Secret, so a replica can
+        # start on any node.
+        replicas: 2
+        # With one node down, both survivors already hold a replica, so a
+        # rollout must replace one in place rather than add a third.
+        strategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 1
+            maxUnavailable: 1
+        container:
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: "1", memory: 256Mi}
+        pod:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: envoy
+                      app.kubernetes.io/component: proxy
+      # Each ingress node's homelab-ingress relay (provisioning/nixos/modules/
+      # k3s.nix) forwards its Tailscale address's port 443 to this fixed
+      # ClusterIP.
+      envoyService:
+        name: envoy-internal
+        type: ClusterIP
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              clusterIP: 10.43.80.21
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: internal
+    namespace: envoy-gateway-system
+---
+# ${PRIVATE_ZONE} comes from the cluster-settings Secret; the repository is
+# public, so real domains stay out of it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: internal
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.${PRIVATE_ZONE}"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: wildcard-tls
+      allowedRoutes:
+        namespaces:
+          from: All
+---
+# cert-manager renews it about 30 days before expiry and rewrites the Secret;
+# Envoy picks up the new certificate without a restart.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wildcard
+  namespace: envoy-gateway-system
+spec:
+  secretName: wildcard-tls
+  dnsNames:
+    - "*.${PRIVATE_ZONE}"
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt
+  privateKey:
+    algorithm: ECDSA
+    size: 256

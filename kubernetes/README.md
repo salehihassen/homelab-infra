@@ -32,6 +32,9 @@ how Flux Operator, Flux and Mission Control fit together.
   [Required inputs](#twenty-inputs).
 - `infrastructure/flux-operator`: rendered, pinned Flux Operator 0.62.1 chart
   with its read-only Mission Control UI and private-access policy.
+- `infrastructure/cert-manager`, `cert-manager-porkbun`, `envoy-gateway` and
+  `gateway`: private-home's HTTPS entry point, a wildcard certificate from
+  cert-manager served by Envoy Gateway. Setup: [gateway.md](../docs/kubernetes/gateway.md).
 - `clusters/public-edge/flux-instance.yaml`: Flux 2.10.0 controller selection,
   generated Git/root sync and controller/policy customizations.
 - `schemas`: validation-only Flux CRD snapshot, never applied to a cluster.

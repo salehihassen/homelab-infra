@@ -1,0 +1,43 @@
+# The Envoy Gateway controller and the Gateway API CRDs, from the upstream
+# chart (https://github.com/envoyproxy/gateway), pinned by chart digest
+# (v1.10.1) and image digest. The proxies, their Service and the Gateway are
+# configured in kubernetes/infrastructure/gateway.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: envoy-gateway
+  namespace: envoy-gateway-system
+spec:
+  interval: 1h
+  url: oci://docker.io/envoyproxy/gateway-helm
+  ref:
+    digest: sha256:5f9c690878489c3560d841a73a9d1228ed6616bbb4e40844aee9a853e0fdee9a
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: envoy-gateway
+  namespace: envoy-gateway-system
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: envoy-gateway
+  # The CRDs are in the chart's crds/ folder, which Helm never deletes.
+  install:
+    crds: CreateReplace
+  upgrade:
+    crds: CreateReplace
+  values:
+    global:
+      images:
+        # Also the shutdown-manager sidecar in each proxy Pod.
+        envoyGateway:
+          image: docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd
+        # Unused until a rate limit is configured; pinned so it can't start
+        # unpinned.
+        ratelimit:
+          image: docker.io/envoyproxy/ratelimit:a7a61514@sha256:0277b070ac7c1856d7bf430cecc413d84d7cb2023443e8560aaa12d30aba6e55

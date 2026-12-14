@@ -1,0 +1,69 @@
+# The cluster's HTTPS entry point: certificates from cert-manager, served by
+# Envoy Gateway (docs/kubernetes/gateway.md). The first three install pinned
+# upstream charts through HelmReleases. Create the Porkbun Secret and
+# add PRIVATE_ZONE to cluster-settings first.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cert-manager
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/infrastructure/cert-manager
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cert-manager-porkbun
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: cert-manager
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/infrastructure/cert-manager-porkbun
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: envoy-gateway
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/infrastructure/envoy-gateway
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: gateway
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: envoy-gateway
+    - name: cert-manager-porkbun
+  interval: 10m
+  retryInterval: 1m
+  # Includes the first certificate order, which waits on DNS propagation.
+  timeout: 10m
+  path: ./kubernetes/infrastructure/gateway
+  sourceRef: {kind: GitRepository, name: flux-system}
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true

@@ -16,6 +16,8 @@ spec:
   components:
     - source-controller
     - kustomize-controller
+    # Installs the pinned upstream charts in kubernetes/infrastructure.
+    - helm-controller
   wait: true
   sync:
     name: flux-system
@@ -41,6 +43,18 @@ spec:
             path: /spec/template/spec/containers/0/args/-
             value: --feature-gates=StrictPostBuildSubstitutions=true
       - target:
+          kind: Deployment
+          name: helm-controller
+        patch: |-
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --no-cross-namespace-refs=true
+          # Retry a failed install or upgrade instead of stalling until the
+          # next change.
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=DefaultToRetryOnFailure=true
+      - target:
           kind: GitRepository
           name: flux-system
         patch: |-
@@ -53,7 +67,10 @@ spec:
               - kubernetes/infrastructure/kubevirt
               - kubernetes/infrastructure/kubevirt-config
               - kubernetes/apps/vms
-              - kubernetes/apps/caddy
+              - kubernetes/infrastructure/cert-manager
+              - kubernetes/infrastructure/cert-manager-porkbun
+              - kubernetes/infrastructure/envoy-gateway
+              - kubernetes/infrastructure/gateway
       - target:
           kind: Kustomization
           name: flux-system
@@ -85,3 +102,4 @@ spec:
                   values:
                     - source-controller
                     - kustomize-controller
+                    - helm-controller

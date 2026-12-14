@@ -27,12 +27,11 @@ spec:
       ports:
         - {protocol: TCP, port: 8000}
 ---
-# The cluster's Caddy (kubernetes/apps/caddy), once DNS points Speakable's
-# name at the ingress nodes.
+# The cluster's Envoy proxies (kubernetes/infrastructure/gateway).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: caddy-to-speakable
+  name: envoy-to-speakable
 spec:
   podSelector:
     matchLabels:
@@ -42,10 +41,11 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: caddy
+              kubernetes.io/metadata.name: envoy-gateway-system
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: caddy
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
       ports:
         - {protocol: TCP, port: 8000}
 ---

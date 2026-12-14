@@ -4,6 +4,9 @@ metadata:
   name: speakable
   namespace: flux-system
 spec:
+  # Its HTTPRoute needs the Gateway API CRDs.
+  dependsOn:
+    - name: envoy-gateway
   interval: 10m
   retryInterval: 1m
   timeout: 5m
@@ -14,6 +17,11 @@ spec:
   images:
     - name: speakable
       newName: ${CONTAINER_REGISTRY}/speakable
+  # PRIVATE_ZONE, for the HTTPRoute's hostname.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
   prune: false
   wait: true
   # Create Speakable's config and key first (untracked local/private-home.md).

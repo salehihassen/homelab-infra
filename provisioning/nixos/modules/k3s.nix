@@ -19,15 +19,14 @@ in
       ];
       description = ''
         The node's Tailscale addresses. When set, port 443 on each forwards to
-        the cluster's Caddy (kubernetes/apps/caddy), and the node should carry
-        the homelab.example/ingress=true label.
+        the cluster's Gateway (kubernetes/infrastructure/gateway).
       '';
     };
 
     target = lib.mkOption {
       type = lib.types.str;
-      default = "10.43.80.20:443";
-      description = "The Caddy Service's ClusterIP and port (kubernetes/apps/caddy/service.yaml).";
+      default = "10.43.80.21:443";
+      description = "The Envoy Service's ClusterIP and port (kubernetes/infrastructure/gateway/gateway.yaml).";
     };
   };
 
@@ -64,11 +63,11 @@ in
       linkConfig.Unmanaged = true;
     };
 
-    # A plain TCP relay to the Caddy Service: TLS ends in Caddy, and Pods
+    # A plain TCP relay to the Envoy Service: TLS ends in Envoy, and Pods
     # need no host network or privileged port. FreeBind lets the socket
     # start before Tailscale has its addresses.
     systemd.sockets.homelab-ingress = lib.mkIf (ingress.listenAddresses != [ ]) {
-      description = "HTTPS on the Tailscale addresses, for the cluster's Caddy";
+      description = "HTTPS on the Tailscale addresses, for the cluster's Gateway";
       wantedBy = [ "sockets.target" ];
       listenStreams = map (
         address: if lib.hasInfix ":" address then "[${address}]:443" else "${address}:443"
@@ -76,7 +75,7 @@ in
       socketConfig.FreeBind = true;
     };
     systemd.services.homelab-ingress = lib.mkIf (ingress.listenAddresses != [ ]) {
-      description = "Relay HTTPS to the cluster's Caddy";
+      description = "Relay HTTPS to the cluster's Gateway";
       requires = [ "homelab-ingress.socket" ];
       after = [ "homelab-ingress.socket" ];
       serviceConfig = {

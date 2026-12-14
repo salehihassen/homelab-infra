@@ -2,25 +2,38 @@
 """Safety rules for kubernetes/ and the K3s config example.
 
 Every rule is one `check(condition, message)` line. Folders are rendered with
-kustomize; nothing contacts a cluster. Run through scripts/validate-kubernetes.sh.
+kustomize, and HelmReleases with helm from their pinned charts (downloaded once,
+then cached); nothing contacts a cluster. Run through scripts/validate-kubernetes.sh.
 
   python3 scripts/check-kubernetes.py                       # run the rules
   python3 scripts/check-kubernetes.py --export-schemas DIR  # CRD schemas for kubeconform
 """
 import argparse
 from functools import cache
+import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+IMAGE_ARG = re.compile(r"^--[a-z0-9-]*image=(.+)$")
+HELM_LAYER = {"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"}
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|CLIENT_URL")
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "homelab-infra/kubernetes"
+# Validation-only schemas for the HelmRelease kind; Flux Operator installs the
+# live CRDs (helm-controller v1.7.1 ships with Flux 2.10.0).
+HELM_CONTROLLER_CRDS = ("https://github.com/fluxcd/helm-controller/releases/download/v1.7.1/helm-controller.crds.yaml",
+                        "74c56f8855e1537e9c694cc2a3453eba4291b1ff3acb18b0e62ab007aeda5022")
 failures = []
 
 
@@ -34,6 +47,55 @@ def render(path):
     out = subprocess.run(["kustomize", "build", str(ROOT / path)],
                          check=True, capture_output=True, text=True).stdout
     return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+def download(url, checksum):
+    dest = CACHE / "downloads" / checksum
+    if not dest.exists():
+        data = urllib.request.urlopen(url).read()
+        if hashlib.sha256(data).hexdigest() != checksum:
+            sys.exit(f"{url}: checksum mismatch")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    return dest.read_text()
+
+
+@cache
+def helm_template(url, digest, name, namespace, values):
+    chart = CACHE / "charts" / f"{digest.removeprefix('sha256:')}.tgz"
+    if not chart.exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            # helm checks the pulled chart against the digest.
+            subprocess.run(["helm", "pull", f"{url}@{digest}", "--destination", tmp],
+                           check=True, capture_output=True)
+            chart.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(next(Path(tmp).glob("*.tgz")), chart)
+    out = subprocess.run(["helm", "template", name, str(chart), "--namespace", namespace,
+                          "--kube-version", "1.37.0", "--include-crds", "--values", "-"],
+                         input=values, check=True, capture_output=True, text=True).stdout
+    return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+@cache
+def charts(path):
+    """What each HelmRelease in a folder installs, rendered from its pinned chart."""
+    docs = render(path)
+    sources = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in of_kind(docs, "OCIRepository")}
+    rendered = []
+    for release in of_kind(docs, "HelmRelease"):
+        meta, spec = release["metadata"], release["spec"]
+        ref = spec.get("chartRef", {})
+        source = sources.get((meta["namespace"], ref.get("name"))) if ref.get("kind") == "OCIRepository" else None
+        pin = (source or {}).get("spec", {}).get("ref", {})
+        where = f"{path} {label(release)}"
+        check(set(pin) == {"digest"} and source["spec"].get("layerSelector") == HELM_LAYER,
+              f"{where}: install a chart from an OCIRepository in its own folder and namespace, "
+              "pinned by digest only, selecting the chart layer")
+        check(not spec.get("valuesFrom"), f"{where}: keep values in Git, where validation sees them")
+        if set(pin) == {"digest"}:
+            rendered += helm_template(source["spec"]["url"], pin["digest"], meta["name"], meta["namespace"],
+                                      yaml.safe_dump(spec.get("values", {})))
+    return tuple(rendered)
 
 
 def folders(parent):
@@ -83,8 +145,10 @@ def check_flux_root(cluster):
     spec = instance["spec"]
     check(annotation(instance, "kustomize.toolkit.fluxcd.io/prune") == "disabled",
           f"{where}: a bad commit must not be able to prune (uninstall) Flux")
-    check(set(spec["components"]) == {"source-controller", "kustomize-controller"},
-          f"{where}: install only the source and kustomize controllers")
+    controllers = set(spec["components"])
+    check({"source-controller", "kustomize-controller"} <= controllers
+          <= {"source-controller", "kustomize-controller", "helm-controller"},
+          f"{where}: install only the source, kustomize and (optionally) helm controllers")
     check(spec["sync"]["ref"] == "refs/heads/main" and spec["sync"]["path"] == f"./{cluster}",
           f"{where}: sync main from ./{cluster}")
     check(not of_kind(docs, "GitRepository"),
@@ -92,11 +156,18 @@ def check_flux_root(cluster):
     check([d["metadata"]["name"] for d in of_kind(docs, "Deployment")] == ["flux-operator"],
           f"{where}: Flux controllers come from the FluxInstance, not from Git")
 
-    patch = {p["target"]["kind"]: yaml.safe_load(p["patch"]) for p in spec["kustomize"]["patches"]}
-    flags = {op["value"] for op in patch["Deployment"]}
-    check({"--no-cross-namespace-refs=true", "--no-remote-bases=true"} <= flags,
+    patch = {(p["target"]["kind"], p["target"]["name"]): yaml.safe_load(p["patch"])
+             for p in spec["kustomize"]["patches"]}
+
+    def flags(controller):
+        return {op["value"] for op in patch.get(("Deployment", controller), [])}
+    check({"--no-cross-namespace-refs=true", "--no-remote-bases=true"} <= flags("kustomize-controller"),
           f"{where}: keep the kustomize-controller restrictions")
-    sparse = next(op["value"] for op in patch["GitRepository"] if op["path"] == "/spec/sparseCheckout")
+    if "helm-controller" in controllers:
+        check("--no-cross-namespace-refs=true" in flags("helm-controller"),
+              f"{where}: keep the helm-controller restrictions")
+    sparse = next(op["value"] for op in patch[("GitRepository", "flux-system")]
+                  if op["path"] == "/spec/sparseCheckout")
 
     children = {k["metadata"]["name"]: k["spec"] for k in of_kind(docs, "Kustomization")}
     for name, child in children.items():
@@ -111,8 +182,8 @@ def check_flux_root(cluster):
                      if p["spec"]["podSelector"].get("matchLabels", {}).get("app.kubernetes.io/name") == "flux-operator")
     check(dashboard["spec"].get("ingress") == [],
           f"{where}: the Mission Control dashboard takes no Pod ingress (port-forward or host Caddy only)")
-    shared = patch["NetworkPolicy"][0]["value"]["matchExpressions"][0]["values"]
-    check(set(shared) == {"source-controller", "kustomize-controller"},
+    shared = patch[("NetworkPolicy", "allow-egress|allow-scraping")][0]["value"]["matchExpressions"][0]["values"]
+    check(set(shared) == controllers,
           f"{where}: Flux's shared network allowances must not include the dashboard")
 
 
@@ -151,19 +222,12 @@ def check_workload_folder(path):
     for doc in docs:
         where = f"{path} {label(doc)}"
         check(doc["kind"] not in {"Secret", "Ingress"}, f"{where}: credentials and public routes stay out of Git")
+        check(doc["kind"] not in {"HelmRelease", "OCIRepository", "HelmRepository"},
+              f"{where}: charts belong in kubernetes/infrastructure, where validation renders them")
         if doc["kind"] == "Service":
             check(doc["spec"].get("type", "ClusterIP") == "ClusterIP", f"{where}: Services stay ClusterIP")
         if doc["kind"] in {"Deployment", "StatefulSet", "CronJob"}:
             check_pod(where, pod_spec(doc), long_running=doc["kind"] != "CronJob")
-
-
-def check_caddy(path="kubernetes/apps/caddy"):
-    # The Caddyfile imports every *.caddy file in the ConfigMap, and CI
-    # validates every file in sites/, so the two lists must match.
-    config = next(d for d in of_kind(render(path), "ConfigMap") if d["metadata"]["name"].startswith("caddy-config"))
-    sites = {p.name for p in (ROOT / path / "sites").glob("*.caddy")}
-    check(set(config["data"]) == {"Caddyfile"} | sites,
-          f"{path}: list every sites/*.caddy file under configMapGenerator, and nothing else")
 
 
 def check_postgres(path="kubernetes/databases/postgres"):
@@ -200,9 +264,28 @@ def check_postgres(path="kubernetes/databases/postgres"):
 
 
 def check_infrastructure_images(path):
-    for deployment in of_kind(render(path), "Deployment"):
-        for c in pod_spec(deployment)["containers"]:
-            check(DIGEST.search(c["image"]), f"{path} {label(deployment)}: pin {c['image']} by digest")
+    docs = render(path) + charts(path)
+    containers = [(label(d), c) for kind in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
+                  for d in of_kind(docs, kind)
+                  for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]]
+    # Images that controllers start later, passed as flags (cert-manager's
+    # HTTP-01 solver).
+    images = [(where, image) for where, c in containers
+              for image in [c["image"]] + [IMAGE_ARG.match(a)[1] for a in c.get("args", []) if IMAGE_ARG.match(a)]]
+    # Images Envoy Gateway's controller starts: the proxies, their
+    # shutdown-manager sidecar, and the rate limiter.
+    for proxy in of_kind(docs, "EnvoyProxy"):
+        deployment = proxy["spec"]["provider"]["kubernetes"].get("envoyDeployment", {})
+        images.append((label(proxy), deployment.get("container", {}).get("image", "the default image")))
+    for config in of_kind(docs, "ConfigMap"):
+        if config["metadata"]["name"] == "envoy-gateway-config":
+            settings = yaml.safe_load(config["data"]["envoy-gateway.yaml"])
+            provider = settings["provider"]["kubernetes"]
+            images.append((label(config), provider["shutdownManager"]["image"]))
+            if "rateLimitDeployment" in provider:
+                images.append((label(config), provider["rateLimitDeployment"]["container"]["image"]))
+    for where, image in images:
+        check(DIGEST.search(image), f"{path} {where}: pin {image} by digest")
 
 
 def check_twenty():
@@ -249,13 +332,25 @@ def check_twenty():
                   f"Twenty {label(deployment)}: use only its own application credentials Secret")
 
 
-# Variables the root Kustomization substitutes from the cluster-settings
-# Secret. Only cluster roots go through that substitution.
+# Variables substituted from the cluster-settings Secret: by the root
+# Kustomization in cluster roots, and in folders whose Flux Kustomization
+# sets postBuild (routing names only).
 CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}")
+ROUTING_SETTINGS = ("${PRIVATE_ZONE}",)
+
+
+@cache
+def substituted_folders():
+    return {k["spec"]["path"].removeprefix("./")
+            for cluster in folders("kubernetes/clusters")
+            for k in of_kind(render(cluster), "Kustomization")
+            if any((s["kind"], s["name"]) == ("Secret", "cluster-settings") for s in k["spec"].get("postBuild", {}).get("substituteFrom", []))}
 
 
 def check_no_unresolved_variables(path):
     allowed = CLUSTER_SETTINGS if path.startswith("kubernetes/clusters/") else ()
+    if path in substituted_folders():
+        allowed = ROUTING_SETTINGS
     for doc in render(path):
         if annotation(doc, "kustomize.toolkit.fluxcd.io/substitute") == "disabled":
             continue
@@ -266,16 +361,19 @@ def check_no_unresolved_variables(path):
 
 
 def export_schemas(directory):
-    for path in ["kubernetes/schemas/flux-2.10.0-crds.yaml",
-                 "kubernetes/infrastructure/flux-operator/operator.yaml",
-                 "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
-                 "kubernetes/infrastructure/kubevirt/operator.yaml",
-                 "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]:
-        for doc in yaml.safe_load_all((ROOT / path).read_text()):
-            if doc and doc["kind"] == "CustomResourceDefinition":
-                for version in doc["spec"]["versions"]:
-                    name = f'{doc["spec"]["names"]["kind"].lower()}_{version["name"]}.json'
-                    (directory / name).write_text(json.dumps(version["schema"]["openAPIV3Schema"]))
+    docs = [d for path in ["kubernetes/schemas/flux-2.10.0-crds.yaml",
+                           "kubernetes/infrastructure/flux-operator/operator.yaml",
+                           "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
+                           "kubernetes/infrastructure/kubevirt/operator.yaml",
+                           "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]
+            for d in yaml.safe_load_all((ROOT / path).read_text())]
+    docs += yaml.safe_load_all(download(*HELM_CONTROLLER_CRDS))
+    docs += [d for path in folders("kubernetes/infrastructure") for d in charts(path)]
+    for doc in docs:
+        if doc and doc["kind"] == "CustomResourceDefinition":
+            for version in doc["spec"]["versions"]:
+                name = f'{doc["spec"]["names"]["kind"].lower()}_{version["name"]}.json'
+                (directory / name).write_text(json.dumps(version["schema"]["openAPIV3Schema"]))
 
 
 def main():
@@ -293,7 +391,6 @@ def main():
         check_flux_root(cluster)
     for path in workloads:
         check_workload_folder(path)
-    check_caddy()
     check_postgres()
     check_twenty()
     for path in folders("kubernetes/infrastructure"):
