@@ -58,6 +58,9 @@ spec:
           kind: GitRepository
           name: flux-system
         patch: |-
+          # Drop a folder from this list one merge before deleting it: the
+          # live GitRepository still lists it, and a missing folder fails
+          # every fetch, so Flux could never apply the shorter list.
           - op: add
             path: /spec/sparseCheckout
             value:

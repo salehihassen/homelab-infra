@@ -133,9 +133,6 @@ PY
   ci_caddy validate
   ci_caddy adapt | python3 scripts/check-routing.py
   # Missing app routing variables must omit that site while keeping ingress valid.
-  ci_routing_overrides=(--env SPEAK_DOMAIN=)
-  ci_caddy validate
-  ci_caddy adapt | python3 scripts/check-routing.py --absent-domain SPEAK_DOMAIN
   # Caddy and the host identity route must also validate without AI gateway routes.
   ci_routing_overrides=(--env CPA_DOMAIN=)
   ci_caddy validate

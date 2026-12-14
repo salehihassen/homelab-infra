@@ -7,7 +7,7 @@ Discord through Ping Me (the same path as the backup alerts) when:
   node. Kubernetes never replaces such a Pod, so it can stay broken for days;
 - `k3s.service` on server-1 restarts or isn't running;
 - the Kubernetes API doesn't answer;
-- a `HEALTH_URLS` endpoint (Speakable's health check through Caddy) fails two
+- a `HEALTH_URLS` endpoint (Speakable's health check through the cluster's Gateway) fails two
   checks in a row.
 
 Each problem alerts once, then again every `ALERT_REPEAT_HOURS` while it
