@@ -170,6 +170,7 @@ print(json.dumps([
              patch.dict(os.environ, AGENT_OTEL_ENTRYPOINT=str(entrypoint)), \
              patch.object(client, "preflight"), patch("subprocess.run"):
             client.install(None, None, capture_content=True)
+            expected_t3 = f"T3CODE_HOME={self.root / '.t3'}"
             for hooks in (
                 self.root / ".gemini/config/hooks.json",
                 provider_a / "config/hooks.json",
@@ -177,8 +178,11 @@ print(json.dumps([
             ):
                 data = json.loads(hooks.read_text())
                 self.assertIn("agent-otel", data)
-                self.assertIn("--capture-content", data["agent-otel"]["PreInvocation"][0]["command"])
-                self.assertNotIn("T3CODE_HOME=", data["agent-otel"]["PreInvocation"][0]["command"])
+                cmd = data["agent-otel"]["PreInvocation"][0]["command"]
+                self.assertIn("--capture-content", cmd)
+                self.assertIn(expected_t3, cmd)
+            unit = self.root / "systemd/user/agy-otel.service"
+            self.assertIn(f'Environment="{expected_t3}"', unit.read_text())
             self.assertIn("existing", json.loads((provider_a / "config/hooks.json").read_text()))
             self.assertFalse((outside / "config/hooks.json").exists())
 
@@ -189,6 +193,28 @@ print(json.dumps([
                 provider_b / "config/hooks.json",
             ):
                 self.assertNotIn("--capture-content", hooks.read_text())
+
+    def test_install_skips_invalid_t3_provider_hooks_with_warning(self):
+        import io
+
+        entrypoint = self.root / "agent-otel-entry"
+        entrypoint.touch()
+        providers = self.root / ".t3/userdata/providers/antigravity"
+        bad_provider = providers / "hash-bad"
+        (bad_provider / "config").mkdir(parents=True)
+        (bad_provider / "config/hooks.json").write_text("{not valid json")
+        good_provider = providers / "hash-good"
+        (good_provider / "config").mkdir(parents=True)
+        stderr = io.StringIO()
+        with patch.object(Path, "home", return_value=self.root), \
+             patch.dict(os.environ, AGENT_OTEL_ENTRYPOINT=str(entrypoint)), \
+             patch.object(client, "preflight"), patch("subprocess.run"), \
+             patch.object(sys, "stderr", stderr):
+            client.install(None, None, capture_content=True)
+        self.assertIn("Skipping T3 Antigravity hooks", stderr.getvalue())
+        self.assertIn("agent-otel", json.loads((self.root / ".gemini/config/hooks.json").read_text()))
+        self.assertIn("agent-otel", json.loads((good_provider / "config/hooks.json").read_text()))
+        self.assertEqual((bad_provider / "config/hooks.json").read_text(), "{not valid json")
 
     def test_install_propagates_custom_t3code_home(self):
         entrypoint = self.root / "agent-otel-entry"
@@ -242,10 +268,51 @@ print(json.dumps([
         self.assertEqual(root_attrs["langfuse.observation.output"], "acp reply")
         self.assertEqual(tool_attrs["langfuse.observation.input"], '{"CommandLine": "echo hi"}')
         self.assertEqual(tool_attrs["langfuse.observation.output"], "tool output")
+        with closing(client.database()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM outbox_transcript").fetchone(), (0,))
 
-    def test_legacy_outbox_content_schema_migrates_and_enriches_cli(self):
-        import sqlite3
+    def test_symlinked_t3_home_enriches_while_inner_symlinks_are_rejected(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        real_t3 = self.root / "relocated-t3"
+        provider = real_t3 / "userdata/providers/antigravity/hash-1"
+        logs_dir = provider / "antigravity-acp/brain" / session / ".system_generated/logs"
+        logs_dir.mkdir(parents=True)
+        steps = [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+             "created_at": "1970-01-01T00:01:00Z", "content": "<USER_REQUEST>\nsymlinked t3\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "created_at": "1970-01-01T00:01:01Z", "content": "ok"},
+        ]
+        (logs_dir / "transcript.jsonl").write_text("\n".join(map(json.dumps, steps)))
+        (self.root / ".t3").symlink_to(real_t3)
+        symlink_path = str(
+            self.root / ".t3/userdata/providers/antigravity/hash-1/antigravity-acp/brain"
+            / session / ".system_generated/logs/transcript.jsonl"
+        )
+        root = {"startTimeUnixNano": "60000000000", "endTimeUnixNano": "61000000000", "attributes": []}
+        payload = {"resourceSpans": [{"scopeSpans": [{"spans": [root]}]}]}
+        with patch.object(Path, "home", return_value=self.root):
+            client.add_transcript_content(payload, session, 0, symlink_path)
+        self.assertEqual(root["attributes"], client.attrs({
+            "langfuse.observation.input": "symlinked t3",
+            "langfuse.observation.output": "ok",
+        }))
 
+        # An inner symlink (e.g. brain -> outside) must still be rejected.
+        other_provider = real_t3 / "userdata/providers/antigravity/hash-2"
+        (other_provider / "antigravity-acp").mkdir(parents=True)
+        (other_provider / "antigravity-acp/brain").symlink_to(provider / "antigravity-acp/brain")
+        inner_symlink_path = str(
+            self.root / ".t3/userdata/providers/antigravity/hash-2/antigravity-acp/brain"
+            / session / ".system_generated/logs/transcript.jsonl"
+        )
+        root2 = {"startTimeUnixNano": "60000000000", "endTimeUnixNano": "61000000000", "attributes": []}
+        payload2 = {"resourceSpans": [{"scopeSpans": [{"spans": [root2]}]}]}
+        with patch.object(Path, "home", return_value=self.root):
+            client.add_transcript_content(payload2, session, 0, inner_symlink_path)
+        self.assertFalse(root2["attributes"])
+
+    def test_old_three_column_writer_stays_compatible_with_new_schema(self):
         session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
         logs_dir = self.root / ".gemini/antigravity-cli/brain" / session / ".system_generated/logs"
         logs_dir.mkdir(parents=True)
@@ -256,19 +323,14 @@ print(json.dumps([
              "created_at": "1970-01-01T00:01:01Z", "content": "legacy reply"},
         ]
         (logs_dir / "transcript.jsonl").write_text("\n".join(map(json.dumps, steps)))
-        client.STATE.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(client.STATE / "queue.sqlite3")) as db, db:
-            db.executescript("""
-                CREATE TABLE turns (session TEXT PRIMARY KEY, started INTEGER, data TEXT);
-                CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, signal TEXT, data TEXT);
-                CREATE TABLE outbox_content (id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL);
-            """)
+        # Create DB with new schema, then simulate an older binary doing a positional 3-value insert.
+        with closing(client.database()) as db, db:
             payload = {"resourceSpans": [{"scopeSpans": [{"spans": [
                 {"startTimeUnixNano": "60000000000", "endTimeUnixNano": "61000000000", "attributes": []}
             ]}]}]}
             db.execute("INSERT INTO outbox(id, created, signal, data) VALUES (1, ?, 'traces', ?)",
                        (61 * 10**9, json.dumps(payload)))
-            db.execute("INSERT INTO outbox_content(id, session, prompt_step) VALUES (1, ?, 0)", (session,))
+            db.execute("INSERT INTO outbox_content VALUES (1, ?, 0)", (session,))
         with patch.object(Path, "home", return_value=self.root), \
              patch.object(client, "sender") as sender, \
              patch.object(client.time, "time_ns", return_value=61 * 10**9 + client.CONTENT_SETTLE_NS):
@@ -281,6 +343,50 @@ print(json.dumps([
         }
         self.assertEqual(root_attrs["langfuse.observation.input"], "legacy prompt")
         self.assertEqual(root_attrs["langfuse.observation.output"], "legacy reply")
+
+    def test_mismatched_and_restarted_transcripts_and_acp_opt_out(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        provider = self.root / ".t3/userdata/providers/antigravity/hash-1"
+        provider.mkdir(parents=True)
+        acp_path = str(provider / "antigravity-acp/brain" / session / ".system_generated/logs/transcript.jsonl")
+        cli_path = str(self.root / ".gemini/antigravity-cli/brain" / session / ".system_generated/logs/transcript.jsonl")
+
+        with patch.object(Path, "home", return_value=self.root):
+            # Opt-out on ACP queues metadata-only.
+            with patch.dict(os.environ, AGY_OTEL_CAPTURE_CONTENT="0"):
+                common = {"conversationId": session, "transcriptPath": acp_path}
+                client.record({**common, "hookEventName": "PreInvocation", "initialNumSteps": 1, "invocationNum": 0}, True)
+                client.record({**common, "hookEventName": "PostToolUse", "stepIdx": 2,
+                               "toolCall": {"name": "sample", "args": {"secret": "acp-opt-out"}}}, True)
+                client.record({**common, "hookEventName": "Stop"}, True)
+            with closing(client.database()) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM outbox_content").fetchone(), (0,))
+                self.assertFalse(any("acp-opt-out" in row[0] for row in db.execute("SELECT data FROM outbox")))
+
+            # Switching transcript mid-turn blocks tool input and content queueing.
+            client.record({"conversationId": session, "transcriptPath": acp_path,
+                           "hookEventName": "PreInvocation", "initialNumSteps": 1, "invocationNum": 0}, True)
+            client.record({"conversationId": session, "transcriptPath": cli_path,
+                           "hookEventName": "PostToolUse", "stepIdx": 2,
+                           "toolCall": {"name": "sample", "args": {"secret": "mismatch-marker"}}}, True)
+            client.record({"conversationId": session, "transcriptPath": cli_path,
+                           "hookEventName": "Stop"}, True)
+            with closing(client.database()) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM outbox_content").fetchone(), (0,))
+                self.assertFalse(any("mismatch-marker" in row[0] for row in db.execute("SELECT data FROM outbox")))
+
+            # A restarted turn rebinds turn["transcript"] cleanly.
+            client.record({"conversationId": session, "transcriptPath": cli_path,
+                           "hookEventName": "PreInvocation", "initialNumSteps": 1, "invocationNum": 0}, True)
+            client.record({"conversationId": session, "transcriptPath": acp_path,
+                           "hookEventName": "PreInvocation", "initialNumSteps": 3, "invocationNum": 0}, True)
+            client.record({"conversationId": session, "transcriptPath": acp_path,
+                           "hookEventName": "Stop"}, True)
+            with closing(client.database()) as db:
+                row = db.execute(
+                    "SELECT prompt_step, path FROM outbox_content JOIN outbox_transcript USING (id)"
+                ).fetchone()
+                self.assertEqual(row, (2, acp_path))
 
     def test_rejected_transcript_paths_cannot_capture_content(self):
         session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"

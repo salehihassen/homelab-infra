@@ -41,21 +41,16 @@ def database():
             id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, signal TEXT, data TEXT
         );
         CREATE TABLE IF NOT EXISTS outbox_content (
-            id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL,
-            transcript_path TEXT
+            id INTEGER PRIMARY KEY, session TEXT NOT NULL, prompt_step INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS outbox_transcript (
+            id INTEGER PRIMARY KEY, path TEXT NOT NULL
         );
         CREATE TRIGGER IF NOT EXISTS outbox_content_cleanup AFTER DELETE ON outbox
         BEGIN DELETE FROM outbox_content WHERE id = OLD.id; END;
+        CREATE TRIGGER IF NOT EXISTS outbox_transcript_cleanup AFTER DELETE ON outbox
+        BEGIN DELETE FROM outbox_transcript WHERE id = OLD.id; END;
     """)
-    columns = {row[1] for row in db.execute("PRAGMA table_info(outbox_content)")}
-    if "transcript_path" not in columns:
-        try:
-            with db:
-                db.execute("ALTER TABLE outbox_content ADD COLUMN transcript_path TEXT")
-        except sqlite3.OperationalError:
-            columns = {row[1] for row in db.execute("PRAGMA table_info(outbox_content)")}
-            if "transcript_path" not in columns:
-                raise
     return db
 
 
@@ -79,9 +74,14 @@ def enqueue(db, now, signal, payload, content=None):
     if content:
         session, prompt_step, transcript_path = content
         db.execute(
-            "INSERT INTO outbox_content(id, session, prompt_step, transcript_path) VALUES (?, ?, ?, ?)",
-            (row.lastrowid, session, prompt_step, transcript_path),
+            "INSERT INTO outbox_content(id, session, prompt_step) VALUES (?, ?, ?)",
+            (row.lastrowid, session, prompt_step),
         )
+        if transcript_path:
+            db.execute(
+                "INSERT INTO outbox_transcript(id, path) VALUES (?, ?)",
+                (row.lastrowid, transcript_path),
+            )
     prune_outbox(db, now)
 
 
@@ -93,11 +93,16 @@ def t3_gemini_dirs():
     root = t3_antigravity_root()
     if not root.is_dir() or root.is_symlink():
         return []
-    return [
-        entry for entry in sorted(root.iterdir())
-        if not entry.is_symlink() and entry.is_dir()
-        and ((entry / "config").is_dir() or (entry / "antigravity-acp").is_dir())
-    ]
+    result = []
+    for entry in sorted(root.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        config = entry / "config"
+        if config.is_symlink():
+            continue
+        if config.is_dir() or (entry / "antigravity-acp").is_dir():
+            result.append(entry)
+    return result
 
 
 def cli_transcript(session):
@@ -122,9 +127,10 @@ def allowed_transcript(session, transcript_path):
     gemini_dir = Path(*parts[:-6])
     default_dir = Path.home() / ".gemini"
     t3_root = t3_antigravity_root()
-    is_default = gemini_dir == default_dir
+    is_default = gemini_dir == default_dir and not gemini_dir.is_symlink()
     is_t3 = (gemini_dir.parent == t3_root
              and gemini_dir.name not in ("", ".", "..")
+             and not t3_root.is_symlink()
              and not gemini_dir.is_symlink() and gemini_dir.is_dir())
     if not (is_default or is_t3):
         return None
@@ -132,6 +138,10 @@ def allowed_transcript(session, transcript_path):
     if transcript_path not in (str(compact), str(compact.with_name("transcript_full.jsonl"))):
         return None
     return compact
+
+
+def same_transcript(turn, transcript):
+    return turn.get("transcript") in (None, str(transcript))
 
 
 def content_text(value):
@@ -213,7 +223,7 @@ def record(event, capture_content=False):
             tool_name = str(tool.get("name", "unknown"))[:100]
             details = {**common, "gen_ai.tool.name": tool_name, "langfuse.observation.type": "tool"}
             if (capture_content and "prompt_step" in turn
-                    and turn.get("transcript") in (None, str(transcript))
+                    and same_transcript(turn, transcript)
                     and turn.get("content_tools", 0) < TOOL_CONTENT_LIMIT):
                 turn["content_tools"] = turn.get("content_tools", 0) + 1
                 step = event.get("stepIdx")
@@ -236,7 +246,7 @@ def record(event, capture_content=False):
             }]}
             content = (
                 (session, turn["prompt_step"], str(transcript))
-                if capture_content and "prompt_step" in turn and turn.get("transcript") in (None, str(transcript))
+                if capture_content and "prompt_step" in turn and same_transcript(turn, transcript)
                 else None
             )
             enqueue(db, now, "traces", payload, content)
@@ -391,7 +401,11 @@ def add_transcript_content(payload, session, prompt_step, transcript_path=None):
     session = str(UUID(session))
     transcript = (allowed_transcript(session, transcript_path)
                   if transcript_path is not None else cli_transcript(session))
-    if transcript is None or transcript.resolve() != transcript:
+    if transcript is None:
+        return
+    gemini_dir = Path(*transcript.parts[:-6])
+    expected = gemini_dir.resolve() / Path(*transcript.parts[-6:])
+    if gemini_dir.is_symlink() or transcript.resolve() != expected:
         return
     try:
         fd = os.open(transcript, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -463,8 +477,10 @@ def drain():
             prune_outbox(db, now)
         send = sender(configured_endpoint("agy-endpoint"), (CONFIG / "credentials").read_bytes().strip())
         rows = db.execute("""
-            SELECT outbox.id, signal, data, session, prompt_step, transcript_path
-            FROM outbox LEFT JOIN outbox_content USING (id)
+            SELECT outbox.id, signal, data, session, prompt_step, outbox_transcript.path
+            FROM outbox
+            LEFT JOIN outbox_content USING (id)
+            LEFT JOIN outbox_transcript USING (id)
             WHERE session IS NULL OR created <= ?
             ORDER BY outbox.id LIMIT 100
         """, (now - CONTENT_SETTLE_NS,)).fetchall()
@@ -524,10 +540,15 @@ def install(endpoint, host_label, capture_content=False):
     if not packaged and interpreter.is_relative_to("/nix/store"):
         print("Python points into the Nix store. Rerun the installer before garbage-collecting "
               "this interpreter, or use a persistent profile or uv-managed Python.", file=sys.stderr)
-    targets = []
-    seen = set()
-    for gemini_dir in [Path.home() / ".gemini", *t3_gemini_dirs()]:
-        hooks, config = editable_hooks(gemini_dir)
+    primary_hooks, primary_config = editable_hooks()
+    targets = [(primary_hooks, primary_config)]
+    seen = {primary_hooks}
+    for gemini_dir in t3_gemini_dirs():
+        try:
+            hooks, config = editable_hooks(gemini_dir)
+        except (ConfigError, OSError, json.JSONDecodeError) as error:
+            print(f"Skipping T3 Antigravity hooks in {gemini_dir}: {error}", file=sys.stderr)
+            continue
         if hooks not in seen:
             seen.add(hooks)
             targets.append((hooks, config))
@@ -544,10 +565,11 @@ def install(endpoint, host_label, capture_content=False):
         atomic_write(CONFIG / "agy-endpoint", endpoint.rstrip("/") + "\n")
     if host_label:
         atomic_write(CONFIG / "agy-host", host_label + "\n")
-    env = {"XDG_CONFIG_HOME": str(CONFIG_HOME), "XDG_STATE_HOME": str(STATE.parent)}
-    t3_home = xdg_home("T3CODE_HOME", ".t3")
-    if t3_home != Path.home() / ".t3":
-        env["T3CODE_HOME"] = str(t3_home)
+    env = {
+        "XDG_CONFIG_HOME": str(CONFIG_HOME),
+        "XDG_STATE_HOME": str(STATE.parent),
+        "T3CODE_HOME": str(xdg_home("T3CODE_HOME", ".t3")),
+    }
     shell_env = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
     program = Path.home() / ".local/lib/agy-otel/agy-otel.py"
     invocation = [str(entrypoint)] if packaged else [str(interpreter), str(program)]
@@ -573,7 +595,7 @@ def install(endpoint, host_label, capture_content=False):
         for key, value in env.items()
     )
     atomic_write(units / "agy-otel.service", f"""[Unit]
-Description=Forward Antigravity CLI telemetry
+Description=Forward Antigravity telemetry
 
 [Service]
 Type=oneshot
@@ -582,7 +604,7 @@ ExecStart=:{executable} drain
 TimeoutStartSec=55
 """)
     atomic_write(units / "agy-otel.timer", """[Unit]
-Description=Flush Antigravity CLI telemetry
+Description=Flush Antigravity telemetry
 
 [Timer]
 OnStartupSec=15s
