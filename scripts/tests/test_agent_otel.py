@@ -415,3 +415,118 @@ print(json.dumps([
                 payload = {"resourceSpans": [{"scopeSpans": [{"spans": [root]}]}]}
                 client.add_transcript_content(payload, session, 0, bad)
                 self.assertFalse(root["attributes"], f"should not enrich from {bad}")
+
+    def test_invocation_token_usage_enrichment_across_multi_step_turn(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        provider = self.root / ".t3/userdata/providers/antigravity/ac0a3dfd"
+        logs_dir = provider / "antigravity-acp/brain" / session / ".system_generated/logs"
+        logs_dir.mkdir(parents=True)
+        steps = [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+             "created_at": "1970-01-01T00:01:00Z", "content": "<USER_REQUEST>\nrun a tool\n</USER_REQUEST>"},
+            # Tool-calling PLANNER_RESPONSE has no text content, only tokens + tool_calls.
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "created_at": "1970-01-01T00:01:01Z", "model": "gemini-4-neon-high",
+             "input_tokens": 18244, "cache_read_tokens": 0, "output_tokens": 210},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC",
+             "created_at": "1970-01-01T00:01:02Z", "content": "tool output"},
+            {"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "created_at": "1970-01-01T00:01:03Z", "model": "gemini-4-neon-high",
+             "input_tokens": 2184, "cache_read_tokens": 16187, "output_tokens": 523,
+             "content": "done"},
+            # Next turn must not leak into this turn's token totals.
+            {"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+             "created_at": "1970-01-01T00:01:04Z", "content": "next turn"},
+            {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "created_at": "1970-01-01T00:01:04Z", "input_tokens": 99999, "output_tokens": 99999,
+             "content": "next reply"},
+        ]
+        (logs_dir / "transcript.jsonl").write_text("\n".join(map(json.dumps, steps)))
+        full_path = str(logs_dir / "transcript_full.jsonl")
+        now = 63 * 10**9
+        with patch.object(Path, "home", return_value=self.root), \
+             patch.object(client.time, "time_ns", return_value=now):
+            common = {"conversationId": session, "transcriptPath": full_path, "modelName": "gemini-4-neon-high"}
+            client.record({**common, "hookEventName": "PreInvocation", "invocationNum": 0, "initialNumSteps": 1}, True)
+            # Confirm turn["invocations"] stays int-valued for rollback compatibility.
+            with closing(client.database()) as db:
+                turn = json.loads(db.execute("SELECT data FROM turns WHERE session = ?", (session,)).fetchone()[0])
+                self.assertIs(type(turn["invocations"]["0"]), int)
+            client.record({**common, "hookEventName": "PostToolUse", "stepIdx": 2,
+                           "toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}, True)
+            client.record({**common, "hookEventName": "PostInvocation", "invocationNum": 0}, True)
+            client.record({**common, "hookEventName": "PreInvocation", "invocationNum": 1, "initialNumSteps": 3}, True)
+            client.record({**common, "hookEventName": "PostInvocation", "invocationNum": 1}, True)
+            client.record({**common, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"}, True)
+        with patch.object(Path, "home", return_value=self.root), \
+             patch.object(client, "sender") as sender, \
+             patch.object(client.time, "time_ns", return_value=now + client.CONTENT_SETTLE_NS):
+            client.drain()
+        trace_calls = [call.args for call in sender.return_value.call_args_list if call.args[0] == "traces"]
+        self.assertEqual(len(trace_calls), 1)
+        spans = json.loads(trace_calls[0][1])["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        root_keys = {a["key"] for a in spans[0]["attributes"]}
+        self.assertFalse(any(k.startswith("gen_ai.usage.") for k in root_keys))
+        invocations = [s for s in spans[1:] if s["name"] == "agy invocation"]
+        self.assertEqual(len(invocations), 2)
+        inv0 = {a["key"]: a["value"] for a in invocations[0]["attributes"]}
+        inv1 = {a["key"]: a["value"] for a in invocations[1]["attributes"]}
+        self.assertEqual(inv0["langfuse.observation.type"], {"stringValue": "generation"})
+        self.assertEqual(inv0["gen_ai.usage.input_tokens"], {"intValue": "18244"})
+        self.assertEqual(inv0["gen_ai.usage.output_tokens"], {"intValue": "210"})
+        self.assertEqual(inv0["gen_ai.usage.cache_read_input_tokens"], {"intValue": "0"})
+        self.assertEqual(inv1["langfuse.observation.type"], {"stringValue": "generation"})
+        self.assertEqual(inv1["gen_ai.usage.input_tokens"], {"intValue": "2184"})
+        self.assertEqual(inv1["gen_ai.usage.output_tokens"], {"intValue": "523"})
+        self.assertEqual(inv1["gen_ai.usage.cache_read_input_tokens"], {"intValue": "16187"})
+
+    def test_token_usage_handles_retries_sums_window_and_ignores_invalid_counts(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        logs_dir = self.root / ".gemini/antigravity-cli/brain" / session / ".system_generated/logs"
+        logs_dir.mkdir(parents=True)
+        steps = [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+             "created_at": "1970-01-01T00:01:00Z", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "created_at": "1970-01-01T00:01:01Z",
+             "input_tokens": 100, "cache_read_tokens": True, "output_tokens": -5},
+            {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "created_at": "1970-01-01T00:01:02Z",
+             "input_tokens": 50, "cache_read_tokens": 300, "output_tokens": 40, "content": "ok"},
+        ]
+        (logs_dir / "transcript.jsonl").write_text("\n".join(map(json.dumps, steps)))
+        root = {"startTimeUnixNano": "60000000000", "endTimeUnixNano": "62000000000", "attributes": []}
+        failed_inv = {
+            "name": "agy invocation",
+            "status": {"code": 2},
+            "attributes": client.attrs({"agy.invocation_start_step": "1"}),
+        }
+        retried_inv = {
+            "name": "agy invocation",
+            "attributes": client.attrs({"agy.invocation_start_step": "1"}),
+        }
+        payload = {"resourceSpans": [{"scopeSpans": [{"spans": [root, failed_inv, retried_inv]}]}]}
+        with patch.object(Path, "home", return_value=self.root):
+            client.add_transcript_content(payload, session, 0)
+        failed_keys = {a["key"] for a in failed_inv["attributes"]}
+        self.assertFalse(any(k.startswith("gen_ai.usage.") for k in failed_keys))
+        retried_attrs = {a["key"]: a["value"] for a in retried_inv["attributes"]}
+        self.assertEqual(retried_attrs["gen_ai.usage.input_tokens"], {"intValue": "150"})
+        self.assertEqual(retried_attrs["gen_ai.usage.output_tokens"], {"intValue": "40"})
+        self.assertEqual(retried_attrs["gen_ai.usage.cache_read_input_tokens"], {"intValue": "300"})
+
+    def test_metadata_only_invocation_is_generation_without_step_anchor(self):
+        session = "0412a213-7d12-4814-ad04-b72e9ab8fc4f"
+        common = {"conversationId": session, "transcriptPath": str(client.cli_transcript(session)),
+                  "modelName": "gemini-4-neon-high"}
+        with patch.object(Path, "home", return_value=self.root):
+            client.record({**common, "hookEventName": "PreInvocation", "invocationNum": 0, "initialNumSteps": 1}, False)
+            client.record({**common, "hookEventName": "PostInvocation", "invocationNum": 0}, False)
+            client.record({**common, "hookEventName": "Stop"}, False)
+        with closing(client.database()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM outbox_content").fetchone(), (0,))
+            trace = next(json.loads(data) for sig, data in db.execute("SELECT signal, data FROM outbox") if sig == "traces")
+        inv = [s for s in trace["resourceSpans"][0]["scopeSpans"][0]["spans"][1:] if s["name"] == "agy invocation"][0]
+        inv_attrs = {a["key"]: a["value"] for a in inv["attributes"]}
+        self.assertEqual(inv_attrs["langfuse.observation.type"], {"stringValue": "generation"})
+        self.assertNotIn("agy.invocation_start_step", inv_attrs)
