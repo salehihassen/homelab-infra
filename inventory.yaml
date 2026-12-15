@@ -30,6 +30,14 @@ kubernetes:
         urls: [speak.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: /opt/speakable on server-1 (config, client key; backup/host.yaml)
+      countdown:
+        urls: [countdown.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: none (stateless)
+      quotes:
+        urls: [quote.PRIVATE_ZONE, quotes.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: database ductape on server-1 via postgres-tailnet-relay; password in Secret quotes/quotes-db
 
 hosts:
   server-1:
@@ -64,11 +72,11 @@ stacks:
       exposure: [loopback, lan]   # only Jellyfin HTTP on 8096 is LAN-published
       hardware: optical reader (MEDIA_DVD_DEVICE, MEDIA_DVD_SG_DEVICE); rip profile
     postgres:
-      services: [postgres, pgadmin, pg-deprecated]
+      services: [postgres, pgadmin, pg-deprecated, postgres-tailnet-relay]
       urls: [PGADMIN_DOMAIN]
       data: [/opt/postgresql, /opt/postgres.env, /opt/pgadmin]
       backup: pg_dump per database + globals; pgAdmin SQLite copy
-      exposure: [tailnet, loopback]
+      exposure: [tailnet, loopback]   # the relay serves the private-home cluster on 5434
     ai-gateway:
       services: [cli-proxy-api, cpa-manager-plus, ai-policy-proxy]
       urls: [CADDY_HOST_DOMAIN, POLICY_PROXY_DOMAIN, CPA_DOMAIN, CPAMP_DOMAIN]

@@ -75,6 +75,8 @@ spec:
               - kubernetes/infrastructure/cert-manager-porkbun
               - kubernetes/infrastructure/envoy-gateway
               - kubernetes/infrastructure/gateway
+              - kubernetes/apps/countdown
+              - kubernetes/apps/quotes
       - target:
           kind: Kustomization
           name: flux-system

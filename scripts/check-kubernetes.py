@@ -334,9 +334,9 @@ def check_twenty():
 
 # Variables substituted from the cluster-settings Secret: by the root
 # Kustomization in cluster roots, and in folders whose Flux Kustomization
-# sets postBuild (routing names only).
-CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}")
-ROUTING_SETTINGS = ("${PRIVATE_ZONE}",)
+# sets postBuild (routing names and addresses only).
+CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}", "${DOCKER_HUB_REGISTRY}")
+ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${COMPOSE_POSTGRES_ADDRESS}")
 
 
 @cache

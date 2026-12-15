@@ -1,0 +1,100 @@
+# Quotes web app, moved from server-1's Compose stack. The app is stateless;
+# its data stays in server-1's shared PostgreSQL (database ductape), reached
+# through that stack's postgres-tailnet-relay
+# (docs/kubernetes/private-home-apps.md). Its password Secret (quotes-db) is
+# created at bootstrap.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quotes
+spec:
+  replicas: 2
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: quotes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: quotes
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+      # One replica per node where possible; both still run with one node left.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: quotes
+      securityContext:
+        # The image's quotes user.
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: quotes
+          image: quotes-store:0.4.2@sha256:a2cdfc87076c3616fc7787c64a3e6422569003a95b4482abe8c7654f5a8529fa
+          env:
+            # server-1's Tailscale address, from the cluster-settings Secret.
+            - name: PGHOST
+              value: "${COMPOSE_POSTGRES_ADDRESS}"
+            - name: PGPORT
+              value: "5434"
+            - name: PGUSER
+              value: quotes
+            - name: PGDATABASE
+              value: ductape
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: quotes-db, key: password}
+            # Two replicas share PostgreSQL with server-1's other apps.
+            - name: DB_POOL_MAX
+              value: "4"
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          # Startup creates any missing tables and waits up to 30 s for the
+          # database before the port opens.
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+            failureThreshold: 12
+          # /health queries the database: a replica leaves the Service while
+          # PostgreSQL is unreachable, but is not restarted for it.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+---
+# A drain takes one replica at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: quotes
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: quotes

@@ -8,6 +8,9 @@ stopped 12.3 cluster kept for reference (`--profile deprecated`).
   connect to `postgres:5432` with their own role and database.
 - **Consumers:** quotes (`ductape`), email-assist (`email_assist`) and Langfuse
   (`langfuse`). pgAdmin joins the same network.
+- **Private-home cluster:** `postgres-tailnet-relay` listens on this host's
+  Tailscale address (`POSTGRES_TAILNET_ADDRESS` in `routing.env`), port 5434,
+  for the cluster's Quotes ([docs](../../../docs/kubernetes/private-home-apps.md)).
 - **Data:** `/opt/postgresql/data18` (live cluster, never copied raw),
   `/opt/postgresql/initdb18`, `/opt/postgresql/*.env`, `/opt/postgres.env`,
   `/opt/pgadmin`.
@@ -22,6 +25,26 @@ stopped 12.3 cluster kept for reference (`--profile deprecated`).
    `depends_on: {postgres: {condition: service_healthy}}`, list `postgres`
    under `x-stack.requires`, and add the database name to its `backup.yaml`
    under `postgres:`.
+
+## Cluster apps
+
+The relay connects to the loopback port, so Postgres sees its connections from
+`postgres_network`'s gateway (the first address of `POSTGRES_SUBNET`). Nothing
+else uses that port. `pg_hba.conf` (in the data directory, so not in Git)
+limits those connections to each cluster app's own role and database, ahead of
+the general `host all all all scram-sha-256` line:
+
+```
+host ductape quotes <gateway>/32 scram-sha-256
+host all all <gateway>/32 reject
+```
+
+Edit it with `docker exec postgres`, apply it with
+`docker exec postgres psql -U <admin> -d postgres -c 'select pg_reload_conf()'`,
+and check `select * from pg_hba_file_rules where error is not null` returns
+nothing. Each cluster app gets a login role with no other privileges that owns
+its database and tables. Set the password as a SCRAM verifier so the plain text
+never reaches the server.
 
 ## Restore
 
@@ -58,7 +81,8 @@ for dump in "$PG_DUMPS"/*.dump; do
 done
 ```
 
-Check each database and its application credentials. For a replacement host,
+Check each database and its application credentials, and re-add the
+[cluster apps' lines](#cluster-apps) to the new `pg_hba.conf`. For a replacement host,
 reassign bootstrap-owned objects to their intended owners and remove the
 temporary administrator. Confirm host authentication uses SCRAM, then stop
 and remove only `pg-recovery` before starting the normal `postgres` service
