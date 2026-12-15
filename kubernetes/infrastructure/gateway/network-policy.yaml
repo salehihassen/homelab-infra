@@ -68,3 +68,21 @@ spec:
               app.kubernetes.io/name: speakable
       ports:
         - {protocol: TCP, port: 8000}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: countdown
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: countdown
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: quotes
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: quotes
+      ports:
+        - {protocol: TCP, port: 8000}
