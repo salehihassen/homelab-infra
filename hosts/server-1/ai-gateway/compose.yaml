@@ -18,7 +18,7 @@ x-logging: &default-logging
 
 services:
   cli-proxy-api:
-    image: eceasy/cli-proxy-api:v8.1.4@sha256:32fb7dfc272bf63daee4dcaaa679095aad431ceed31416f98ea55f3d1d7db77a
+    image: eceasy/cli-proxy-api:v8.1.29@sha256:7cda7d890f8b72c0502779ebb51579940075baeec4de7aeae5d4458a6c6d2402
     container_name: cli-proxy-api
     restart: unless-stopped
     user: "1000:1000"
@@ -70,7 +70,7 @@ services:
       start_period: 10s
 
   cpa-manager-plus:
-    image: seakee/cpa-manager-plus:v1.14.5@sha256:f583a10f677cd14cb032373928dac42f12c28fe176b429eff09bcdd1ea8f3624
+    image: seakee/cpa-manager-plus:v1.14.14@sha256:75084cb59fbff0382c39f09926093de177d87ede20782437840c052132e1c773
     container_name: cpa-manager-plus
     restart: unless-stopped
     user: "1000:1000"

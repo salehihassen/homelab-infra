@@ -93,3 +93,25 @@ a routing loop. Public CPA model-list availability now also depends on Policy
 Proxy; ordinary CPA inference retains its existing route. Roll back the Caddy
 model-list route first, then restore the old Policy Proxy image and disable the
 refresh timer. Keep the existing affinity database and credentials.
+
+## Stable upgrade compatibility
+
+CPA v8.1.29 and CPAMP v1.14.14 use the existing configuration, OAuth state,
+secret files and SQLite data. CPAMP remains on its stable 1.x image channel;
+v2 Beta is a separate deployment and is not selected by these pins.
+
+Before upgrading, preserve the previous image digests, configuration, auth
+files, CPAMP `data.key`, and consistent SQLite backups. Check the policy proxy's
+key validation, model catalog, inference and Responses-to-Chat translation,
+then verify CPAMP is collecting new usage and the Home Assistant usage exporter
+still works. A rollback may require the matching pre-upgrade SQLite copy and
+`data.key`, not just reverting the image pins; stop affected writers before
+restoring state. Never run a second CPA with copied production OAuth state.
+
+CPA upstream plans to retire its built-in `/v0/management` endpoints on
+**2027-01-01 at 00:00 UTC**. They remain present in v8.1.29, and CPAMP v1.14.14's
+HTTP usage collector still calls `/v0/management/usage-queue`. Before selecting
+a later CPA release, confirm CPAMP has a compatible collector and management
+client, or keep CPA pinned until that migration is available. See the
+[CPA notice](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.29/README.md)
+and [CPAMP upgrade notes](https://github.com/cpamp-hq/cpamp/releases/tag/v1.14.14).
