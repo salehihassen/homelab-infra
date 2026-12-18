@@ -1,5 +1,6 @@
-# Host Caddy reaches this fixed ClusterIP from the host's network namespace
-# (hosts/server-1/speakable/site.caddy).
+# The cluster's Gateway routes here by name (httproute.yaml). The fixed
+# ClusterIP is left over from server-1's Caddy route; a Service's ClusterIP
+# can't change in place.
 apiVersion: v1
 kind: Service
 metadata:

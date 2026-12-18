@@ -33,7 +33,6 @@ countdown/routing.env	/opt/countdown/routing.env
 job-sentinel/routing.env	/opt/job-sentinel/routing.env
 jobsmith/routing.env	/opt/jobsmith/routing.env
 metube/routing.env	/opt/metube/routing.env
-speakable/routing.env	/opt/speakable/routing.env
 ai-gateway/routing.env	/opt/cpa/routing.env
 langfuse/routing.env	/opt/langfuse/routing.env
 caddy/.env	/opt/caddy/compose.env

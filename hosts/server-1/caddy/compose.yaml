@@ -62,8 +62,6 @@ services:
         required: false
       - path: ../quotes/${STACK_ROUTING_ENV_FILE:-routing.env}
         required: false
-      - path: ../speakable/${STACK_ROUTING_ENV_FILE:-routing.env}
-        required: false
     environment:
       ACME_CA: https://acme-v02.api.letsencrypt.org/directory
       CADDY_BIND_ADDRESSES: ${CADDY_BIND_ADDRESSES:?Set CADDY_BIND_ADDRESSES in caddy/.env}

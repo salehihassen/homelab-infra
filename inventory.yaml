@@ -29,7 +29,7 @@ kubernetes:
       speakable:
         urls: [SPEAK_DOMAIN]
         exposure: [tailnet]
-        inputs: /opt/speakable on server-1 (config, client key, routing; backup/host.yaml)
+        inputs: /opt/speakable on server-1 (config, client key; backup/host.yaml)
 
 hosts:
   server-1:
