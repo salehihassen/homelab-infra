@@ -42,8 +42,8 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in postgres/.env}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in postgres/.env}
-    # Client authentication comes from this directory's pg_hba.conf.
-    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
+    # Client authentication comes from hba/pg_hba.conf in this directory.
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/hba/pg_hba.conf"]
     ports:
       - "127.0.0.1:5434:5432"
     volumes:
@@ -52,10 +52,13 @@ services:
       # .../data (the pre-18 habit) starts fine but loses data on recreate.
       - /opt/postgresql/data18:/var/lib/postgresql
       - /opt/postgresql/initdb18:/docker-entrypoint-initdb.d:ro
-      # Must be readable by the container's postgres user (mode 0644).
+      # The directory, not the file: a file mount keeps the inode it started
+      # with, so after a `git pull` replaced the file a reload would still
+      # read the old rules. Must be readable by the container's postgres
+      # user (mode 0644).
       - type: bind
-        source: ./pg_hba.conf
-        target: /etc/postgresql/pg_hba.conf
+        source: ./hba
+        target: /etc/postgresql/hba
         read_only: true
         bind:
           create_host_path: false

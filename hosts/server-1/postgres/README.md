@@ -28,8 +28,9 @@ stopped 12.3 cluster kept for reference (`--profile deprecated`).
 
 ## Client authentication
 
-Postgres reads `pg_hba.conf` from this directory (mounted read-only as
-`hba_file`), not the copy in its data directory, so the rules are reviewed in
+Postgres reads `hba/pg_hba.conf` from this directory (the `hba` directory is
+mounted read-only and the file set as `hba_file`), not the copy in its data
+directory, so the rules are reviewed in
 Git and come back with the repository after a restore. Its addresses are
 `POSTGRES_SUBNET` and that network's gateway; keep them in step with `.env`.
 Connections from any other address are refused.
@@ -41,16 +42,18 @@ Each cluster app gets a login role with no other privileges and a connection
 limit, which owns its database and tables. Set the password as a SCRAM verifier
 so the plain text never reaches the server.
 
-After changing the file, reload Postgres and check it parsed:
+After changing the file (or pulling a change to it), from this directory:
 
 ```bash
+chmod 0644 hba/pg_hba.conf
 docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select pg_reload_conf()"'
-docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select * from pg_hba_file_rules where error is not null"'
+docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select line_number, database, user_name, address, auth_method, error from pg_hba_file_rules"'
 ```
 
-The second query must return no rows. The file must stay readable by the
-container's `postgres` user (mode 0644); Postgres doesn't start if it can't
-read it.
+The last query lists the rules now in force; check they match the file and
+that no row has an error. The file must stay readable by the container's
+`postgres` user (mode 0644, which a restrictive umask during `git pull` can
+take away); Postgres doesn't start if it can't read it.
 
 ## Restore
 
