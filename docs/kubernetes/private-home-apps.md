@@ -25,7 +25,7 @@ quotes Pod (any node)
 ```
 
 Postgres sees every relayed connection from `postgres_network`'s gateway
-address. The tracked `hosts/server-1/postgres/pg_hba.conf` accepts only role
+address. The tracked `hosts/server-1/postgres/hba/pg_hba.conf` accepts only role
 `quotes` to database `ductape` from that address and rejects everything else
 from it ([client authentication](../../hosts/server-1/postgres/README.md#client-authentication)).
 Role `quotes` owns `ductape` and its tables, has no other privileges and at
@@ -80,12 +80,12 @@ start. From `hosts/server-1` on server-1, after pulling this change (the
 include there loads `postgres/routing.env`; the stack's own directory doesn't):
 
 ```bash
-chmod 0644 postgres/pg_hba.conf
+chmod 0644 postgres/hba/pg_hba.conf
 docker compose up -d postgres postgres-tailnet-relay   # recreates postgres: a few seconds' outage
 docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "show hba_file"'
 ```
 
-`show hba_file` must print `/etc/postgresql/pg_hba.conf`. Recreating
+`show hba_file` must print `/etc/postgresql/hba/pg_hba.conf`. Recreating
 `postgres` briefly disconnects every Compose client; they reconnect by
 themselves.
 
