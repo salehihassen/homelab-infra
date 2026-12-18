@@ -42,6 +42,8 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in postgres/.env}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in postgres/.env}
+    # Client authentication comes from this directory's pg_hba.conf.
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
     ports:
       - "127.0.0.1:5434:5432"
     volumes:
@@ -50,6 +52,13 @@ services:
       # .../data (the pre-18 habit) starts fine but loses data on recreate.
       - /opt/postgresql/data18:/var/lib/postgresql
       - /opt/postgresql/initdb18:/docker-entrypoint-initdb.d:ro
+      # Must be readable by the container's postgres user (mode 0644).
+      - type: bind
+        source: ./pg_hba.conf
+        target: /etc/postgresql/pg_hba.conf
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       # The only network Postgres joins. Every client stack attaches to it
       # explicitly, so database access is visible in each stack's compose file.
@@ -103,9 +112,10 @@ services:
   # the host's Tailscale address, port 5434, forwarded to the loopback port
   # above. Postgres sees these connections from this network's gateway
   # address, which pg_hba.conf limits to the cluster apps' own roles and
-  # databases (README.md). Host networking lets it wait for the Tailscale
-  # address: socat exits until the address exists and Docker restarts it,
-  # while Postgres itself starts without it.
+  # databases. On the host network, so it can listen on the Tailscale
+  # address; ip-freebind lets it start before Tailscale has the address.
+  # Keepalives close connections from a node that vanished without closing
+  # them, which would otherwise hold relay slots and Postgres backends.
   postgres-tailnet-relay:
     container_name: postgres-tailnet-relay
     image: alpine/socat:1.8.1.3@sha256:2443f596b9f49110a2c7de7d55cf64f5398caa1943b9552ff11469afab3137ed
@@ -113,8 +123,8 @@ services:
     network_mode: host
     user: "65534:65534"
     command:
-      - TCP-LISTEN:5434,bind=${POSTGRES_TAILNET_ADDRESS:?Set POSTGRES_TAILNET_ADDRESS in postgres/routing.env},fork,reuseaddr,max-children=32
-      - TCP:127.0.0.1:5434,connect-timeout=5
+      - TCP-LISTEN:5434,bind=${POSTGRES_TAILNET_ADDRESS:?Set POSTGRES_TAILNET_ADDRESS in postgres/routing.env},ip-freebind,fork,reuseaddr,max-children=32,keepalive,keepidle=60,keepintvl=10,keepcnt=3
+      - TCP:127.0.0.1:5434,connect-timeout=5,keepalive
     depends_on:
       postgres:
         condition: service_healthy
@@ -123,7 +133,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    pids_limit: 64
     mem_limit: 64m
+    cpus: 0.5
     logging:
       driver: json-file
       options:

@@ -9,6 +9,7 @@ spec:
   parentRefs:
     - name: internal
       namespace: envoy-gateway-system
+      sectionName: https
   hostnames:
     - "countdown.${PRIVATE_ZONE}"
   rules:

@@ -77,6 +77,8 @@ spec:
           readinessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 10
+            # A query over the tailnet; the app's own connect timeout is 10 s.
+            timeoutSeconds: 5
           livenessProbe:
             tcpSocket: {port: http}
             periodSeconds: 30
@@ -88,13 +90,15 @@ spec:
         - name: tmp
           emptyDir: {medium: Memory, sizeLimit: 16Mi}
 ---
-# A drain takes one replica at a time.
+# A drain takes one replica at a time. Unready replicas (Quotes while its
+# database is down) may still be evicted, so a drain never waits on them.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: quotes
 spec:
   maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app.kubernetes.io/name: quotes

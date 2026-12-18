@@ -26,25 +26,31 @@ stopped 12.3 cluster kept for reference (`--profile deprecated`).
    under `x-stack.requires`, and add the database name to its `backup.yaml`
    under `postgres:`.
 
-## Cluster apps
+## Client authentication
+
+Postgres reads `pg_hba.conf` from this directory (mounted read-only as
+`hba_file`), not the copy in its data directory, so the rules are reviewed in
+Git and come back with the repository after a restore. Its addresses are
+`POSTGRES_SUBNET` and that network's gateway; keep them in step with `.env`.
+Connections from any other address are refused.
 
 The relay connects to the loopback port, so Postgres sees its connections from
-`postgres_network`'s gateway (the first address of `POSTGRES_SUBNET`). Nothing
-else uses that port. `pg_hba.conf` (in the data directory, so not in Git)
-limits those connections to each cluster app's own role and database, ahead of
-the general `host all all all scram-sha-256` line:
+the gateway, as it does any other use of `127.0.0.1:5434` (nothing else uses
+it). Those connections may reach only each cluster app's own role and database.
+Each cluster app gets a login role with no other privileges and a connection
+limit, which owns its database and tables. Set the password as a SCRAM verifier
+so the plain text never reaches the server.
 
-```
-host ductape quotes <gateway>/32 scram-sha-256
-host all all <gateway>/32 reject
+After changing the file, reload Postgres and check it parsed:
+
+```bash
+docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select pg_reload_conf()"'
+docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select * from pg_hba_file_rules where error is not null"'
 ```
 
-Edit it with `docker exec postgres`, apply it with
-`docker exec postgres psql -U <admin> -d postgres -c 'select pg_reload_conf()'`,
-and check `select * from pg_hba_file_rules where error is not null` returns
-nothing. Each cluster app gets a login role with no other privileges that owns
-its database and tables. Set the password as a SCRAM verifier so the plain text
-never reaches the server.
+The second query must return no rows. The file must stay readable by the
+container's `postgres` user (mode 0644); Postgres doesn't start if it can't
+read it.
 
 ## Restore
 
@@ -81,8 +87,7 @@ for dump in "$PG_DUMPS"/*.dump; do
 done
 ```
 
-Check each database and its application credentials, and re-add the
-[cluster apps' lines](#cluster-apps) to the new `pg_hba.conf`. For a replacement host,
+Check each database and its application credentials. For a replacement host,
 reassign bootstrap-owned objects to their intended owners and remove the
 temporary administrator. Confirm host authentication uses SCRAM, then stop
 and remove only `pg-recovery` before starting the normal `postgres` service

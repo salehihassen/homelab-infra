@@ -177,6 +177,13 @@ def check_flux_root(cluster):
               f"{where}: Kustomization {name} must not prune and must wait for health")
         for dep in child.get("dependsOn", []):
             check(dep["name"] in children, f"{where}: {name} depends on unknown {dep['name']}")
+        # An override that matches no container is silently ignored.
+        if child.get("images"):
+            used = {c["image"].split("@")[0].rsplit(":", 1)[0] for d in render(path)
+                    if d["kind"] in {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
+                    for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]}
+            for image in child["images"]:
+                check(image["name"] in used, f"{where}: {name} overrides image {image['name']}, which {path} doesn't use")
 
     dashboard = next(p for p in of_kind(docs, "NetworkPolicy")
                      if p["spec"]["podSelector"].get("matchLabels", {}).get("app.kubernetes.io/name") == "flux-operator")
