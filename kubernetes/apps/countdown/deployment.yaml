@@ -55,13 +55,15 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
 ---
-# A drain takes one replica at a time.
+# A drain takes one replica at a time; unready replicas may still be
+# evicted, so a drain never waits on them.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: countdown
 spec:
   maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app.kubernetes.io/name: countdown

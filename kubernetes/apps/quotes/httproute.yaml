@@ -9,6 +9,7 @@ spec:
   parentRefs:
     - name: internal
       namespace: envoy-gateway-system
+      sectionName: https
   hostnames:
     - "quote.${PRIVATE_ZONE}"
   rules:
@@ -38,11 +39,13 @@ spec:
   parentRefs:
     - name: internal
       namespace: envoy-gateway-system
+      sectionName: https
   hostnames:
     - "quotes.${PRIVATE_ZONE}"
   rules:
     - filters:
         - type: RequestRedirect
           requestRedirect:
+            scheme: https
             hostname: "quote.${PRIVATE_ZONE}"
             statusCode: 302
