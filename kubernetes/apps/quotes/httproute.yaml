@@ -1,0 +1,51 @@
+# quote.${PRIVATE_ZONE} through the cluster's Gateway
+# (kubernetes/infrastructure/gateway). PRIVATE_ZONE comes from the
+# cluster-settings Secret.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: quotes
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "quote.${PRIVATE_ZONE}"
+  rules:
+    - backendRefs:
+        - name: quotes
+          port: 8000
+      filters:
+        # Identity headers that Tailscale Serve sets; nothing in front of
+        # the app vouches for them.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - Tailscale-User-Login
+              - Tailscale-User-Name
+              - Tailscale-User-Profile-Pic
+              - Tailscale-App-Capabilities
+              - Tailscale-Headers-Info
+---
+# The alias redirects to the canonical name, keeping the path and query.
+# Temporary (302) rather than permanent so the canonical name can still change
+# without browsers holding a cached 301.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: quotes-alias
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "quotes.${PRIVATE_ZONE}"
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            hostname: "quote.${PRIVATE_ZONE}"
+            statusCode: 302

@@ -8,6 +8,9 @@ stopped 12.3 cluster kept for reference (`--profile deprecated`).
   connect to `postgres:5432` with their own role and database.
 - **Consumers:** quotes (`ductape`), email-assist (`email_assist`) and Langfuse
   (`langfuse`). pgAdmin joins the same network.
+- **Private-home cluster:** `postgres-tailnet-relay` listens on this host's
+  Tailscale address (`POSTGRES_TAILNET_ADDRESS` in `routing.env`), port 5434,
+  for the cluster's Quotes ([docs](../../../docs/kubernetes/private-home-apps.md)).
 - **Data:** `/opt/postgresql/data18` (live cluster, never copied raw),
   `/opt/postgresql/initdb18`, `/opt/postgresql/*.env`, `/opt/postgres.env`,
   `/opt/pgadmin`.
@@ -22,6 +25,35 @@ stopped 12.3 cluster kept for reference (`--profile deprecated`).
    `depends_on: {postgres: {condition: service_healthy}}`, list `postgres`
    under `x-stack.requires`, and add the database name to its `backup.yaml`
    under `postgres:`.
+
+## Client authentication
+
+Postgres reads `hba/pg_hba.conf` from this directory (the `hba` directory is
+mounted read-only and the file set as `hba_file`), not the copy in its data
+directory, so the rules are reviewed in
+Git and come back with the repository after a restore. Its addresses are
+`POSTGRES_SUBNET` and that network's gateway; keep them in step with `.env`.
+Connections from any other address are refused.
+
+The relay connects to the loopback port, so Postgres sees its connections from
+the gateway, as it does any other use of `127.0.0.1:5434` (nothing else uses
+it). Those connections may reach only each cluster app's own role and database.
+Each cluster app gets a login role with no other privileges and a connection
+limit, which owns its database and tables. Set the password as a SCRAM verifier
+so the plain text never reaches the server.
+
+After changing the file (or pulling a change to it), from this directory:
+
+```bash
+chmod 0644 hba/pg_hba.conf
+docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select pg_reload_conf()"'
+docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select line_number, database, user_name, address, auth_method, error from pg_hba_file_rules"'
+```
+
+The last query lists the rules now in force; check they match the file and
+that no row has an error. The file must stay readable by the container's
+`postgres` user (mode 0644, which a restrictive umask during `git pull` can
+take away); Postgres doesn't start if it can't read it.
 
 ## Restore
 

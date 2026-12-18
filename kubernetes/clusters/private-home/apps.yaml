@@ -26,3 +26,55 @@ spec:
   wait: true
   # Create Speakable's config and key first (untracked local/private-home.md).
   suspend: false
+---
+# Countdown and Quotes, moved from server-1's Compose stacks
+# (docs/kubernetes/private-home-apps.md).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: countdown
+  namespace: flux-system
+spec:
+  # Its HTTPRoute needs the Gateway API CRDs.
+  dependsOn:
+    - name: envoy-gateway
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/countdown
+  sourceRef: {kind: GitRepository, name: flux-system}
+  # The image is on Docker Hub under a name that identifies the owner.
+  images:
+    - name: countdown-timer
+      newName: ${DOCKER_HUB_REGISTRY}/countdown-timer
+  # PRIVATE_ZONE, for the HTTPRoute's hostname.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: quotes
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: envoy-gateway
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/quotes
+  sourceRef: {kind: GitRepository, name: flux-system}
+  images:
+    - name: quotes-store
+      newName: ${CONTAINER_REGISTRY}/quotes-store
+  # PRIVATE_ZONE for the HTTPRoutes, COMPOSE_POSTGRES_ADDRESS for the database.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true

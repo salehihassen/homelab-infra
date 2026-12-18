@@ -42,6 +42,8 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in postgres/.env}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in postgres/.env}
+    # Client authentication comes from hba/pg_hba.conf in this directory.
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/hba/pg_hba.conf"]
     ports:
       - "127.0.0.1:5434:5432"
     volumes:
@@ -50,6 +52,16 @@ services:
       # .../data (the pre-18 habit) starts fine but loses data on recreate.
       - /opt/postgresql/data18:/var/lib/postgresql
       - /opt/postgresql/initdb18:/docker-entrypoint-initdb.d:ro
+      # The directory, not the file: a file mount keeps the inode it started
+      # with, so after a `git pull` replaced the file a reload would still
+      # read the old rules. Must be readable by the container's postgres
+      # user (mode 0644).
+      - type: bind
+        source: ./hba
+        target: /etc/postgresql/hba
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       # The only network Postgres joins. Every client stack attaches to it
       # explicitly, so database access is visible in each stack's compose file.
@@ -93,6 +105,40 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # The private-home cluster's way in (Quotes; docs/kubernetes/private-home-apps.md):
+  # the host's Tailscale address, port 5434, forwarded to the loopback port
+  # above. Postgres sees these connections from this network's gateway
+  # address, which pg_hba.conf limits to the cluster apps' own roles and
+  # databases. On the host network, so it can listen on the Tailscale
+  # address; ip-freebind lets it start before Tailscale has the address.
+  # Keepalives close connections from a node that vanished without closing
+  # them, which would otherwise hold relay slots and Postgres backends.
+  postgres-tailnet-relay:
+    container_name: postgres-tailnet-relay
+    image: alpine/socat:1.8.1.3@sha256:2443f596b9f49110a2c7de7d55cf64f5398caa1943b9552ff11469afab3137ed
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command:
+      - TCP-LISTEN:5434,bind=${POSTGRES_TAILNET_ADDRESS:?Set POSTGRES_TAILNET_ADDRESS in postgres/routing.env},ip-freebind,fork,reuseaddr,max-children=32,keepalive,keepidle=60,keepintvl=10,keepcnt=3
+      - TCP:127.0.0.1:5434,connect-timeout=5,keepalive
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 64m
+    cpus: 0.5
     logging:
       driver: json-file
       options:

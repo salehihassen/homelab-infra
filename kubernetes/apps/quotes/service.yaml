@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: quotes
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: quotes
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

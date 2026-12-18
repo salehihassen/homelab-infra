@@ -177,6 +177,13 @@ def check_flux_root(cluster):
               f"{where}: Kustomization {name} must not prune and must wait for health")
         for dep in child.get("dependsOn", []):
             check(dep["name"] in children, f"{where}: {name} depends on unknown {dep['name']}")
+        # An override that matches no container is silently ignored.
+        if child.get("images"):
+            used = {re.sub(r":[^/]*$", "", c["image"].split("@")[0]) for d in render(path)
+                    if d["kind"] in {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
+                    for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]}
+            for image in child["images"]:
+                check(image["name"] in used, f"{where}: {name} overrides image {image['name']}, which {path} doesn't use")
 
     dashboard = next(p for p in of_kind(docs, "NetworkPolicy")
                      if p["spec"]["podSelector"].get("matchLabels", {}).get("app.kubernetes.io/name") == "flux-operator")
@@ -334,9 +341,9 @@ def check_twenty():
 
 # Variables substituted from the cluster-settings Secret: by the root
 # Kustomization in cluster roots, and in folders whose Flux Kustomization
-# sets postBuild (routing names only).
-CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}")
-ROUTING_SETTINGS = ("${PRIVATE_ZONE}",)
+# sets postBuild (routing names and addresses only).
+CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}", "${DOCKER_HUB_REGISTRY}")
+ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${COMPOSE_POSTGRES_ADDRESS}")
 
 
 @cache

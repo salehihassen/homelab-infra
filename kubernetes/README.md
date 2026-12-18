@@ -30,6 +30,9 @@ how Flux Operator, Flux and Mission Control fit together.
   Setup: [kaneo.md](../docs/kubernetes/kaneo.md).
 - `apps/twenty`: multi-workspace CRM with one server, worker and Redis replica.
   [Required inputs](#twenty-inputs).
+- `apps/countdown` and `apps/quotes`: private-home's two-replica Countdown and
+  Quotes, moved from server-1's Compose; Quotes uses server-1's PostgreSQL.
+  Setup: [private-home-apps.md](../docs/kubernetes/private-home-apps.md).
 - `infrastructure/flux-operator`: rendered, pinned Flux Operator 0.62.1 chart
   with its read-only Mission Control UI and private-access policy.
 - `infrastructure/cert-manager`, `cert-manager-porkbun`, `envoy-gateway` and
