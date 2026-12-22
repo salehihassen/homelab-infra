@@ -206,3 +206,7 @@ stacks:
   server-1-unmanaged:
     t3code: {path: ~/apps/t3code, note: host process on 3773, routed by caddy (T3C_DOMAIN)}
     demos: {note: condenseit-pr1-demo, model-a/b-surface-select, jobsmith-*-demo containers}
+    clip-picker:
+      service: tom-brady-soundboard.service
+      note: user systemd static clip picker with MP4 byte-range support; Tailscale-only HTTP listener
+      backup: generated media and local runtime are outside managed backup declarations
