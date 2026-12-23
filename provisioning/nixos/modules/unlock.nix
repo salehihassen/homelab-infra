@@ -54,7 +54,16 @@ in
     boot.initrd.systemd.network = {
       enable = true;
       networks."10-ethernet" = ethernet;
+      # Clevis waits for the network before trying Tang or the TPM. Without a
+      # LAN (say the router is still booting after a power cut), give up soon
+      # so the TPM can unlock on its own.
+      wait-online.timeout = 30;
     };
+
+    # By default systemd gives up on the root LV after 90s and drops to the
+    # emergency shell, which also stops the passphrase prompt. Root only
+    # appears once clevis or a person unlocks it, so wait for that instead.
+    fileSystems."/".options = [ "x-systemd.device-timeout=0" ];
 
     # Fallback unlock: `ssh -p 2222 root@<node>` answers the passphrase prompt.
     # The host key is copied in at install time, never generated into Git.
