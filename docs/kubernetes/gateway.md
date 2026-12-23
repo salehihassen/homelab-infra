@@ -114,19 +114,17 @@ Before changing DNS, test through each node:
 From an ingress node itself, `curl --resolve speak.<zone>:443:10.43.80.21 ...`
 tests the Service before the relays point at it.
 
-## Moving off the cluster Caddy
+## Removing things
 
-The Caddy that ran here before (`caddy` namespace, Service `10.43.80.20`) is
-left running by Flux, which doesn't prune. Once
-`curl --resolve speak.<zone>:443:10.43.80.21 https://speak.<zone>/health`
-works from an ingress node, deploy the relays' new target
-(`just deploy` for each ingress node), test each node's Tailscale address as
-above, then remove Caddy:
+Flux never prunes here, so deleting a resource from Git leaves it running;
+delete it with `kubectl` as well. Run
+`flux --context private-home reconcile kustomization <name> --with-source`
+first: a reconcile of the older revision would otherwise apply it again, and
+nothing would remove it after that.
 
-```bash
-kubectl --context private-home delete namespace caddy
-kubectl --context private-home -n speakable delete networkpolicy caddy-to-speakable
-```
-
-The relays, node labels and DNS records stay. The `caddy-porkbun` GHCR package
-is no longer used and can be deleted.
+To retire a whole folder, first remove both its Kustomization and its
+`sparseCheckout` entry in `flux-instance.yaml`, and merge that. Wait until
+`kubectl --context private-home -n flux-system get gitrepository flux-system -o jsonpath='{.spec.sparseCheckout}'`
+no longer lists the folder, then delete the folder in a later pull request: a
+listed folder that no longer exists fails every fetch, and Flux can't apply
+the shorter list.
