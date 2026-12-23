@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Synthetic subscription usage for Home Assistant
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=3min
+Unit=synthetic-usage-export.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Claude subscription usage for Home Assistant
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=10min
+Unit=claude-usage-export.service
+
+[Install]
+WantedBy=timers.target
