@@ -48,12 +48,16 @@ restricted localhost SSH key and needs no exporter service or systemd timer.
 The Claude, Codex and Synthetic timer templates in `exporters/` use
 `OnActiveSec=1min` for their first poll, followed by each provider's existing
 interval. This starts the schedule relative to timer activation, including a
-late user-manager start or a timer restart. Install them into the user's
-`~/.config/systemd/user/`, run `systemctl --user daemon-reload`, restart those
-three timers, and start their services once for immediate recovery. Verify that
-every timer is `active (waiting)` with a finite next elapse; `enabled` alone
-does not prove that collection is running. Claude retains its persisted
-cooldown and CPA's sole ownership of OAuth renewal.
+late user-manager start or a timer restart. Their `.service` units stay in
+local configuration because they hold host-specific paths. Install the timers
+into the user's `~/.config/systemd/user/`, run `systemctl --user daemon-reload`,
+then `systemctl --user enable` and `restart` the three timers. The user needs
+lingering (`loginctl enable-linger`) so the timers start at boot without a
+login. Verify that every timer is both `enabled` and `active (waiting)` with a
+finite next elapse; neither state alone proves that collection will continue.
+Starting a service by hand polls at once, but the timer still runs it again a
+minute later; Claude's persisted cooldown absorbs that extra run. Claude
+retains CPA's sole ownership of OAuth renewal.
 
 These host exporters remain a temporary bridge during a future CPA/CPAMP K3s
 migration. Their credential, CPAMP database, retry-state and output paths remain
@@ -61,8 +65,8 @@ local environment settings. At cutover, update the inputs or place the exporter
 alongside the owning persistent storage and deliver its sanitized JSON to Home
 Assistant. Keep one writer per output, preserve retry state, and use a consistent
 SQLite snapshot if the CPAMP database must cross hosts. The Home Assistant JSON
-paths and entity IDs can remain stable. These timer changes require no CPA or
-CPAMP deployment changes.
+paths and entity IDs can remain stable. Managing these user timers requires no
+CPA or CPAMP deployment changes.
 
 ## Claude usage exporter
 
