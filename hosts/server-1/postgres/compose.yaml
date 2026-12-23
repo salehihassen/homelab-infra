@@ -54,8 +54,8 @@ services:
       - /opt/postgresql/initdb18:/docker-entrypoint-initdb.d:ro
       # The directory, not the file: a file mount keeps the inode it started
       # with, so after a `git pull` replaced the file a reload would still
-      # read the old rules. Must be readable by the container's postgres
-      # user (mode 0644).
+      # read the old rules. Both must be readable by the container's
+      # postgres user (hba 0755, pg_hba.conf 0644).
       - type: bind
         source: ./hba
         target: /etc/postgresql/hba

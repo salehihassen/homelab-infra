@@ -80,7 +80,7 @@ start. From `hosts/server-1` on server-1, after pulling this change (the
 include there loads `postgres/routing.env`; the stack's own directory doesn't):
 
 ```bash
-chmod 0644 postgres/hba/pg_hba.conf
+chmod 0755 postgres/hba && chmod 0644 postgres/hba/pg_hba.conf
 docker compose up -d postgres postgres-tailnet-relay   # recreates postgres: a few seconds' outage
 docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "show hba_file"'
 ```

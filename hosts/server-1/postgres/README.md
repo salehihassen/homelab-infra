@@ -45,15 +45,16 @@ so the plain text never reaches the server.
 After changing the file (or pulling a change to it), from this directory:
 
 ```bash
-chmod 0644 hba/pg_hba.conf
+chmod 0755 hba && chmod 0644 hba/pg_hba.conf
 docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select pg_reload_conf()"'
 docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select line_number, database, user_name, address, auth_method, error from pg_hba_file_rules"'
 ```
 
 The last query lists the rules now in force; check they match the file and
-that no row has an error. The file must stay readable by the container's
-`postgres` user (mode 0644, which a restrictive umask during `git pull` can
-take away); Postgres doesn't start if it can't read it.
+that no row has an error. The directory and file must stay readable by the
+container's `postgres` user (modes 0755 and 0644). Git doesn't record either
+mode, so a restrictive umask during a clone or `git pull` can take them away;
+Postgres doesn't start if it can't read the file.
 
 ## Restore
 
