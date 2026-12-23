@@ -63,6 +63,7 @@ metadata:
 spec:
   dependsOn:
     - name: envoy-gateway
+    - name: postgres
   interval: 10m
   retryInterval: 1m
   timeout: 5m
@@ -71,7 +72,7 @@ spec:
   images:
     - name: quotes-store
       newName: ${CONTAINER_REGISTRY}/quotes-store
-  # PRIVATE_ZONE for the HTTPRoutes, COMPOSE_POSTGRES_ADDRESS for the database.
+  # PRIVATE_ZONE, for the HTTPRoutes.
   postBuild:
     substituteFrom:
       - kind: Secret

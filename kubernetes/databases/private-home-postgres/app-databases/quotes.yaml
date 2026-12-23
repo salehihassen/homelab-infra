@@ -1,0 +1,32 @@
+# The password comes from Secret quotes-db-password in this namespace
+# (type kubernetes.io/basic-auth, username quotes), with the same password as
+# quotes/quotes-db. See docs/kubernetes/private-home-apps.md.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: quotes
+spec:
+  cluster: {name: postgres}
+  name: quotes
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  replication: false
+  bypassrls: false
+  inherit: false
+  inRoles: []
+  # Two replicas use up to 4 each.
+  connectionLimit: 16
+  passwordSecret: {name: quotes-db-password}
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: quotes
+spec:
+  cluster: {name: postgres}
+  name: quotes
+  owner: quotes
+  databaseReclaimPolicy: retain

@@ -9,39 +9,54 @@ setup of its own.
 | App | Git path | Site | State |
 |---|---|---|---|
 | Countdown | `kubernetes/apps/countdown` | `countdown.PRIVATE_ZONE` | none |
-| Quotes | `kubernetes/apps/quotes` | `quote.PRIVATE_ZONE` (`quotes.PRIVATE_ZONE` redirects) | database `ductape` in server-1's shared PostgreSQL |
+| Quotes | `kubernetes/apps/quotes` | `quote.PRIVATE_ZONE` (`quotes.PRIVATE_ZONE` redirects) | database `quotes` in the cluster's PostgreSQL |
+
+## The cluster's PostgreSQL
+
+`kubernetes/databases/private-home-postgres` runs PostgreSQL 18 under the
+CloudNativePG operator (`kubernetes/infrastructure/cloudnative-pg`, shared with
+public-edge; [how the operator works](postgres.md)). It has two instances, a
+primary and a streaming replica, on the two nodes labelled
+`homelab.example/local-storage=true` (server-4 and server-5), never both on one
+node. Each keeps its data on its own node's disk (`local-retain`, which keeps
+the volume if its claim is deleted). Apps connect to
+`postgres-rw.postgres.svc.cluster.local:5432`, which follows the primary.
+
+If the primary's node fails, the operator promotes the replica within about a
+minute and `postgres-rw` moves with it; Quotes reconnects by itself. The
+failed instance rejoins as a replica when its node returns. If both nodes are
+down, Quotes' replicas stay running but leave the Service (their readiness
+check queries the database), and the site returns 503.
+
+The operator's PodDisruptionBudget stops a drain from evicting the primary.
+Before draining its node, switch the primary to the other instance:
+`kubectl cnpg promote postgres <other instance> -n postgres` (the `cnpg`
+kubectl plugin), or delete the primary's Pod and let the operator fail over.
+
+**Backups** go to a Backblaze B2 bucket through CloudNativePG's built-in
+Barman support: WAL continuously, a base backup every night at 02:30
+(`scheduled-backup.yaml`), kept for 30 days, so a restore can reach any point
+in that window. Restoring means creating a new `Cluster` with
+`bootstrap.recovery` from the same object store
+([CloudNativePG recovery](https://cloudnative-pg.io/documentation/current/recovery/)).
+Check archiving with
+`kubectl --context private-home -n postgres get cluster postgres -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")]}'`
+and the backups with `kubectl --context private-home -n postgres get backups`.
 
 ## Quotes' database
 
-The data stays where it was, in server-1's PostgreSQL. That server's Postgres
-publishes only a loopback port, so the `postgres` stack's
-`postgres-tailnet-relay` (socat, host network) listens on server-1's Tailscale
-address, port 5434, and forwards to it:
+Role `quotes` can log in and owns database `quotes` and its tables. It has no
+other privileges (no superuser, database or role creation, replication or
+membership in other roles) and at most 16 connections (two replicas use up to
+4 each). The Cluster's `pg_hba` admits it only to database `quotes` and
+rejects it for every other database, before any other rule; there is no
+network superuser login. Every later app gets its own role, database and pair
+of `pg_hba` lines the same way, and `check-kubernetes.py` fails a role
+without them. The app creates any missing tables at startup.
 
-```
-quotes Pod (any node)
-  -> server-1's Tailscale address :5434 (egress policy allows only this)
-  -> postgres-tailnet-relay -> 127.0.0.1:5434 -> postgres:5432
-```
-
-Postgres sees every relayed connection from `postgres_network`'s gateway
-address. The tracked `hosts/server-1/postgres/hba/pg_hba.conf` accepts only role
-`quotes` to database `ductape` from that address and rejects everything else
-from it ([client authentication](../../hosts/server-1/postgres/README.md#client-authentication)).
-Role `quotes` owns `ductape` and its tables, has no other privileges and at
-most 16 connections (two replicas use up to 4 each); the app creates any
-missing tables at startup.
-
-The relay port is reachable by any tailnet device that the Tailscale policy
-lets reach server-1, including the public VPS (server-2), so the role's long
-random password and `pg_hba.conf` are what guard it. Anyone who can reach the
-port can also hold the relay's 32 connection slots and keep Quotes out. Allow
-port 5434 on server-1 only from the cluster's nodes in the Tailscale policy
-file to close both.
-
-If server-1 or its Postgres is down, Quotes' replicas stay running but leave
-the Service (their readiness check queries the database), and the site returns
-503 until it is back. Countdown has no dependencies.
+On the network, only Pods labelled `homelab.example/postgres-client: "true"`
+reach port 5432, and Quotes' egress policy allows only the PostgreSQL
+instances and DNS.
 
 ## Settings and Secrets
 
@@ -50,9 +65,9 @@ All real values are kept out of Git:
 | What | Where |
 |---|---|
 | `DOCKER_HUB_REGISTRY` (`docker.io/<owner>`, Countdown's image) | Secret `flux-system/cluster-settings` |
-| `COMPOSE_POSTGRES_ADDRESS` (server-1's Tailscale IPv4) | Secret `flux-system/cluster-settings` |
-| `POSTGRES_TAILNET_ADDRESS` (the same address, for the relay) | `/opt/postgresql/routing.env` on server-1 |
-| Role `quotes`'s password | Secret `quotes/quotes-db` (key `password`); the workstation's copy is in `local/private-home-inputs/quotes/db-password` |
+| `POSTGRES_BACKUP_BUCKET` and `POSTGRES_BACKUP_ENDPOINT` (the B2 bucket and its S3 endpoint, `https://s3.<region>.backblazeb2.com`) | Secret `flux-system/cluster-settings` |
+| The B2 application key for that bucket only (keys `ACCESS_KEY_ID`, `ACCESS_SECRET_KEY`) | Secret `postgres/postgres-backup` |
+| Role `quotes`'s password | Secrets `quotes/quotes-db` (key `password`) and `postgres/quotes-db-password` (basic-auth); the workstation's copy is in `local/private-home-inputs/quotes/db-password` |
 
 ## First setup
 
@@ -60,36 +75,50 @@ Before Flux applies these folders:
 
 ```bash
 K="kubectl --context private-home"
+$K label node <server-4> <server-5> homelab.example/local-storage=true
 $K -n flux-system patch secret cluster-settings --type merge -p \
-  '{"stringData":{"DOCKER_HUB_REGISTRY":"docker.io/<owner>","COMPOSE_POSTGRES_ADDRESS":"<server-1 Tailscale IPv4>"}}'
+  '{"stringData":{"DOCKER_HUB_REGISTRY":"docker.io/<owner>","POSTGRES_BACKUP_BUCKET":"<bucket>","POSTGRES_BACKUP_ENDPOINT":"https://s3.<region>.backblazeb2.com"}}'
 # The password: 64 hex characters, no trailing newline.
 password=local/private-home-inputs/quotes/db-password
 umask 077; mkdir -p "$(dirname "$password")"
 [ -e "$password" ] || openssl rand -hex 32 | tr -d '\n' > "$password"
 $K create namespace quotes
 $K -n quotes create secret generic quotes-db --from-file=password="$password"
+$K apply -f kubernetes/databases/private-home-postgres/namespace.yaml
+$K -n postgres create secret generic quotes-db-password \
+  --type=kubernetes.io/basic-auth --from-literal=username=quotes --from-file=password="$password"
+$K -n postgres label secret quotes-db-password cnpg.io/reload=true
+$K -n postgres create secret generic postgres-backup \
+  --from-file=ACCESS_KEY_ID=<key-id-file> --from-file=ACCESS_SECRET_KEY=<key-file>
 ```
 
-On server-1, once: create role `quotes` with `CONNECTION LIMIT 16` and that
-password as a SCRAM verifier, and make it the owner of `ductape`, its `public`
-schema and its tables (`hosts/server-1/postgres/README.md`). Add
-`POSTGRES_TAILNET_ADDRESS` to `/opt/postgresql/routing.env`.
+Flux then installs the operator, waits until the Cluster, role and database
+are ready, and only then applies Quotes.
 
-Start the relay before Flux applies `quotes`; until then its replicas fail to
-start. From `hosts/server-1` on server-1, after pulling this change (the
-include there loads `postgres/routing.env`; the stack's own directory doesn't):
+## Moving Quotes' data from server-1
+
+Quotes' data was database `ductape` in server-1's Compose PostgreSQL. Once
+Flux has applied `quotes`, move it once, with both copies of the app stopped
+so no write is lost:
 
 ```bash
-chmod 0755 postgres/hba && chmod 0644 postgres/hba/pg_hba.conf
-docker compose up -d postgres postgres-tailnet-relay   # recreates postgres: a few seconds' outage
-docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "show hba_file"'
+K="kubectl --context private-home"
+flux --context private-home suspend kustomization quotes
+$K -n quotes scale deployment quotes --replicas=0
+# On server-1, from hosts/server-1: stop the Compose copy, then dump.
+docker compose stop quotes
+docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges --exclude-extension=vector ductape' > ductape.dump
+# Restore as role quotes, replacing the empty tables the app created.
+primary=$($K -n postgres get pod -l cnpg.io/cluster=postgres,cnpg.io/instanceRole=primary -o name)
+$K -n postgres exec -i "$primary" -c postgres -- \
+  pg_restore -U postgres -d quotes --role=quotes --no-owner --clean --if-exists < ductape.dump
+flux --context private-home resume kustomization quotes
 ```
 
-`show hba_file` must print `/etc/postgresql/hba/pg_hba.conf`. Recreating
-`postgres` briefly disconnects every Compose client; they reconnect by
-themselves.
-
-After Flux applies them, test through each ingress node before changing DNS:
+`ductape` has the `vector` extension but no column uses it, so it is left
+out. Compare row counts in `quotes`, `tags` and `quote_tag` on both sides, and
+check that every table is owned by `quotes`. Then test through each ingress
+node before changing DNS:
 
 ```bash
 curl --resolve countdown.<zone>:443:<node-tailscale-ip> https://countdown.<zone>/
@@ -100,18 +129,14 @@ curl -I --resolve quotes.<zone>:443:<node-tailscale-ip> 'https://quotes.<zone>/q
 The last should answer 302 with `location: https://quote.<zone>/q?tag=x`.
 
 Then give `countdown`, `quote` and `quotes` their own A and AAAA records for
-each ingress node ([gateway.md](gateway.md#adding-a-site)).
+each ingress node ([gateway.md](gateway.md#adding-a-site)). Quotes is down
+from stopping the Compose copy until DNS points at the cluster.
 
 ## The Compose copies
 
-server-1's `countdown` and `quotes` stacks, and their Compose Caddy sites, keep
-running until DNS has moved, so either copy serves during the switch. Both
-Quotes copies use the same database. Removing the Compose copies is a separate
-change. Before it:
-
-- A Home Assistant panel embeds Countdown through server-1's LAN port 8081;
-  point it at `https://countdown.<zone>`.
-- `ductape` is declared for the nightly backup only by the `quotes` stack
-  (`hosts/server-1/quotes/backup.yaml`). Move it to
-  `hosts/server-1/postgres/backup.yaml`, or the backup fails on a database no
-  stack declares.
+server-1's `countdown` stack and both Compose Caddy sites keep running until
+DNS has moved. The Compose `quotes` stays stopped after the move, and `ductape`
+stays in server-1's PostgreSQL as the pre-move copy (still in its nightly
+backup) until a separate change removes both Compose copies. Before it, point
+the Home Assistant panel that embeds Countdown through server-1's LAN port 8081
+at `https://countdown.<zone>`.

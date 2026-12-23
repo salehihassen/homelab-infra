@@ -8,6 +8,6 @@ from its own repository and published to GHCR (`QUOTES_IMAGE`).
 - **Backup:** `pg_dump` of `ductape` plus the env file.
 
 The private-home cluster also runs it (`kubernetes/apps/quotes`,
-[docs](../../../docs/kubernetes/private-home-apps.md)) against the same
-database, as role `quotes`, which owns `ductape`. This copy stays until DNS has
-moved.
+[docs](../../../docs/kubernetes/private-home-apps.md)), with its data moved to
+the cluster's own PostgreSQL. This copy stays until DNS has moved; once it is
+stopped for the move, `ductape` here is only the pre-move copy.

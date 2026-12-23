@@ -28,7 +28,7 @@ spec:
       ports:
         - {protocol: TCP, port: 8000}
 ---
-# server-1's postgres-tailnet-relay, by address, so no DNS either.
+# The cluster's PostgreSQL, and DNS to find it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -40,6 +40,21 @@ spec:
   policyTypes: [Egress]
   egress:
     - to:
-        - ipBlock: {cidr: "${COMPOSE_POSTGRES_ADDRESS}/32"}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: postgres
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres
       ports:
-        - {protocol: TCP, port: 5434}
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}

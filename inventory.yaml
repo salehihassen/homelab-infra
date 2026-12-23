@@ -37,7 +37,11 @@ kubernetes:
       quotes:
         urls: [quote.PRIVATE_ZONE, quotes.PRIVATE_ZONE]
         exposure: [tailnet]
-        inputs: database ductape on server-1 via postgres-tailnet-relay; password in Secret quotes/quotes-db
+        inputs: database quotes in the cluster's PostgreSQL; password in Secrets quotes/quotes-db and postgres/quotes-db-password
+      postgres:
+        urls: []
+        exposure: []   # ClusterIP only
+        inputs: Secret postgres/postgres-backup (B2 key); bucket in cluster-settings; data on server-4 and server-5
 
 hosts:
   server-1:
@@ -72,11 +76,11 @@ stacks:
       exposure: [loopback, lan]   # only Jellyfin HTTP on 8096 is LAN-published
       hardware: optical reader (MEDIA_DVD_DEVICE, MEDIA_DVD_SG_DEVICE); rip profile
     postgres:
-      services: [postgres, pgadmin, pg-deprecated, postgres-tailnet-relay]
+      services: [postgres, pgadmin, pg-deprecated]
       urls: [PGADMIN_DOMAIN]
       data: [/opt/postgresql, /opt/postgres.env, /opt/pgadmin]
       backup: pg_dump per database + globals; pgAdmin SQLite copy
-      exposure: [tailnet, loopback]   # the relay serves the private-home cluster on 5434
+      exposure: [tailnet, loopback]
     ai-gateway:
       services: [cli-proxy-api, cpa-manager-plus, ai-policy-proxy]
       urls: [CADDY_HOST_DOMAIN, POLICY_PROXY_DOMAIN, CPA_DOMAIN, CPAMP_DOMAIN]

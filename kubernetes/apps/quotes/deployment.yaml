@@ -1,7 +1,7 @@
 # Quotes web app, moved from server-1's Compose stack. The app is stateless;
-# its data stays in server-1's shared PostgreSQL (database ductape), reached
-# through that stack's postgres-tailnet-relay
-# (docs/kubernetes/private-home-apps.md). Its password Secret (quotes-db) is
+# its data is database quotes in the cluster's PostgreSQL
+# (kubernetes/databases/private-home-postgres,
+# docs/kubernetes/private-home-apps.md). Its password Secret (quotes-db) is
 # created at bootstrap.
 apiVersion: apps/v1
 kind: Deployment
@@ -17,6 +17,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: quotes
+        homelab.example/postgres-client: "true"
     spec:
       automountServiceAccountToken: false
       nodeSelector:
@@ -40,19 +41,19 @@ spec:
         - name: quotes
           image: quotes-store:0.4.2@sha256:a2cdfc87076c3616fc7787c64a3e6422569003a95b4482abe8c7654f5a8529fa
           env:
-            # server-1's Tailscale address, from the cluster-settings Secret.
+            # The primary, wherever the operator has put it.
             - name: PGHOST
-              value: "${COMPOSE_POSTGRES_ADDRESS}"
+              value: postgres-rw.postgres.svc.cluster.local
             - name: PGPORT
-              value: "5434"
+              value: "5432"
             - name: PGUSER
               value: quotes
             - name: PGDATABASE
-              value: ductape
+              value: quotes
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: {name: quotes-db, key: password}
-            # Two replicas share PostgreSQL with server-1's other apps.
+            # Role quotes may open at most 16 connections.
             - name: DB_POOL_MAX
               value: "4"
           ports:
@@ -77,7 +78,6 @@ spec:
           readinessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 10
-            # A query over the tailnet; the app's own connect timeout is 10 s.
             timeoutSeconds: 5
           livenessProbe:
             tcpSocket: {port: http}

@@ -6,3 +6,4 @@ resources:
   - apps.yaml
   - kubevirt.yaml
   - gateway.yaml
+  - databases.yaml
