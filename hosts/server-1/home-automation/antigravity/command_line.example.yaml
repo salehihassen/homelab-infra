@@ -31,10 +31,15 @@
                   fraction = bucket['remaining_fraction']
                   if type(fraction) not in (int, float) or not math.isfinite(fraction) or not 0 <= fraction <= 1 or key in buckets:
                       raise ValueError('Invalid quota')
-                  reset = datetime.datetime.fromisoformat(bucket['reset_time'].replace('Z', '+00:00'))
-                  if reset.tzinfo is None:
-                      raise ValueError('Missing reset timezone')
-                  buckets[key] = {'remaining': round(fraction * 100, 2), 'resets_at': reset.isoformat() if reset.timestamp() > 0 else None}
+                  resets_at = None
+                  raw_reset = bucket.get('reset_time')
+                  if raw_reset is not None:
+                      reset = datetime.datetime.fromisoformat(raw_reset)
+                      if reset.tzinfo is None:
+                          raise ValueError('Missing reset timezone')
+                      if reset.timestamp() > 0:
+                          resets_at = reset.isoformat()
+                  buckets[key] = {'remaining': round(fraction * 100, 2), 'resets_at': resets_at}
           if len(buckets) != 4:
               raise ValueError('Missing quota buckets')
           print(json.dumps({'sampled_at': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'buckets': buckets}))
