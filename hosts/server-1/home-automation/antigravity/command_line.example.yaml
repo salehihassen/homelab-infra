@@ -34,7 +34,7 @@
                   resets_at = None
                   raw_reset = bucket.get('reset_time')
                   if raw_reset is not None:
-                      reset = datetime.datetime.fromisoformat(raw_reset.replace('Z', '+00:00'))
+                      reset = datetime.datetime.fromisoformat(raw_reset)
                       if reset.tzinfo is None:
                           raise ValueError('Missing reset timezone')
                       if reset.timestamp() > 0:

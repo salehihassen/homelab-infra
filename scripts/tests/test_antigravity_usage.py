@@ -54,6 +54,7 @@ class AntigravityUsageTest(unittest.TestCase):
 
     def test_invalid_values_retain_previous_sample(self):
         for change in ({"reset_time": "bad"}, {"reset_time": "2026-02-01T12:00:00"},
+                       {"reset_time": "2026-02-01ZZ"}, {"reset_time": ""}, {"reset_time": 0},
                        {"remaining_fraction": 1.1}):
             with self.subTest(change=change):
                 self.assertEqual(poll([self.buckets[0] | change, *self.buckets[1:]]), PREVIOUS)
