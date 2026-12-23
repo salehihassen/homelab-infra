@@ -117,7 +117,14 @@ tests the Service before the relays point at it.
 ## Removing things
 
 Flux never prunes here, so deleting a resource from Git leaves it running;
-delete it with `kubectl` as well. To retire a whole folder, first remove it
-from the `sparseCheckout` list in `flux-instance.yaml` and merge that, then
-delete the folder in a later pull request: a listed folder that no longer
-exists fails every fetch, and Flux can't apply the shorter list.
+delete it with `kubectl` as well. Run
+`flux --context private-home reconcile kustomization <name> --with-source`
+first: a reconcile of the older revision would otherwise apply it again, and
+nothing would remove it after that.
+
+To retire a whole folder, first remove both its Kustomization and its
+`sparseCheckout` entry in `flux-instance.yaml`, and merge that. Wait until
+`kubectl --context private-home -n flux-system get gitrepository flux-system -o jsonpath='{.spec.sparseCheckout}'`
+no longer lists the folder, then delete the folder in a later pull request: a
+listed folder that no longer exists fails every fetch, and Flux can't apply
+the shorter list.
