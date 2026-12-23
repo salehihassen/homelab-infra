@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Codex subscription usage for Home Assistant
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=3min
+Unit=codex-usage-export.service
+
+[Install]
+WantedBy=timers.target
