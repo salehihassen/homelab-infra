@@ -38,6 +38,10 @@ kubernetes:
         urls: [quote.PRIVATE_ZONE, quotes.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: database quotes in the cluster's PostgreSQL; password in Secrets quotes/quotes-db and postgres/quotes-db-password
+      calibre-web:
+        urls: [books.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: server-3's Calibre library, ingest and config folders, as local PersistentVolumes (docs/kubernetes/calibre-web.md)
       postgres:
         urls: []
         exposure: []   # ClusterIP only
@@ -57,8 +61,8 @@ hosts:
     caddy: true
     backup: nightly restic directly to a dedicated Backblaze B2 bucket (shared tooling)
   server-3:
-    role: NAS (Immich, Jellyfin, Kiwix)
-    status: not yet managed from this repo
+    role: NAS (Immich, Jellyfin, Kiwix); private-home K3s agent for NAS-dependent workloads
+    status: K3s agent live (tainted homelab.example/nas); its Compose stacks are not yet managed from this repo
   server-4:
     role: home mini PC (NixOS); private-home K3s server
     status: live

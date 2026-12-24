@@ -41,6 +41,17 @@ are from the earlier StatefulSet run.
   the Pod. A workload that must keep local state anyway gives the reason in a
   `homelab.example/local-state-exemption` annotation. Vendored operators in
   `kubernetes/infrastructure` are not checked.
+- Every Pod workload (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job,
+  CronJob, Pod), and every container in it, init containers included, gets
+  the restricted runtime rules: non-root, RuntimeDefault seccomp, no
+  privilege escalation, `drop: [ALL]` with nothing added, a read-only root
+  filesystem, and no host network, PID, IPC, ports or directories. Containers
+  may not undo the Pod's settings. An image whose init must start as root
+  gives the reason in a `homelab.example/root-init-exemption` annotation; it
+  may then run as root with a writable root filesystem and add only `CHOWN`,
+  `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID` and `SETUID`. Its namespace
+  enforces Pod Security `baseline`; every other app namespace must enforce
+  `restricted`.
 - Operator and public-root renders are validated against pinned operator and
   Flux schemas. Contracts require the source and Kustomize controllers (plus
   the Helm controller where a cluster installs pinned charts),

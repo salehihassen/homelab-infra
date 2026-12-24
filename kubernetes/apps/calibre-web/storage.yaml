@@ -1,0 +1,95 @@
+# The NAS's existing folders, as local PersistentVolumes on the node labelled
+# homelab.example/nas=true. Each PVC binds to its PV by name, so nothing is
+# provisioned or copied. A local volume whose path is missing fails to mount,
+# so if the pool isn't mounted the Pod waits instead of starting on empty
+# disks. Retain: deleting a claim never touches the data.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: calibre-web-library
+spec:
+  capacity: {storage: 100Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: calibre-web, name: library}
+  # The Calibre library (metadata.db and the books), on the pool.
+  local:
+    path: /mnt/pool/share/books
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: calibre-web-ingest
+spec:
+  capacity: {storage: 10Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: calibre-web, name: ingest}
+  # Books dropped here are imported into the library, then removed.
+  local:
+    path: /mnt/pool/share/books-ingest
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: calibre-web-config
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: calibre-web, name: config}
+  # app.db (users, settings, Kobo sync state) on the node's root disk, not
+  # the FUSE pool.
+  local:
+    path: /opt/calibre-web-automated
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: library
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: calibre-web-library
+  resources:
+    requests: {storage: 100Gi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ingest
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: calibre-web-ingest
+  resources:
+    requests: {storage: 10Gi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: config
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: calibre-web-config
+  resources:
+    requests: {storage: 5Gi}

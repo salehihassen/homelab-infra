@@ -86,3 +86,12 @@ spec:
               app.kubernetes.io/name: quotes
       ports:
         - {protocol: TCP, port: 8000}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: calibre-web
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: calibre-web
+      ports:
+        - {protocol: TCP, port: 8083}

@@ -1,0 +1,32 @@
+# books.${PRIVATE_ZONE} through the cluster's Gateway
+# (kubernetes/infrastructure/gateway), so tailnet only. PRIVATE_ZONE comes
+# from the cluster-settings Secret.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: calibre-web
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "books.${PRIVATE_ZONE}"
+  rules:
+    # Envoy's default 15s covers the whole response; book downloads and
+    # uploads over a slow tailnet link take longer.
+    - timeouts: {request: 600s}
+      backendRefs:
+        - name: calibre-web
+          port: 8083
+      filters:
+        # Identity headers that Tailscale Serve sets; nothing in front of
+        # the app vouches for them.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - Tailscale-User-Login
+              - Tailscale-User-Name
+              - Tailscale-User-Profile-Pic
+              - Tailscale-App-Capabilities
+              - Tailscale-Headers-Info
