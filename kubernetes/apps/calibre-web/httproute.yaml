@@ -13,7 +13,10 @@ spec:
   hostnames:
     - "books.${PRIVATE_ZONE}"
   rules:
-    - backendRefs:
+    # Envoy's default 15s covers the whole response; book downloads and
+    # uploads over a slow tailnet link take longer.
+    - timeouts: {request: 600s}
+      backendRefs:
         - name: calibre-web
           port: 8083
       filters:

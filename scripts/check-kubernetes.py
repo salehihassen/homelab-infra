@@ -40,6 +40,8 @@ LOCAL_STATE_EXEMPTION = "homelab.example/local-state-exemption"
 # with a writable root filesystem and these capabilities, but nothing else.
 ROOT_INIT_EXEMPTION = "homelab.example/root-init-exemption"
 ROOT_INIT_CAPABILITIES = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
+POD_WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
+LONG_RUNNING = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"}
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "homelab-infra/kubernetes"
 # Validation-only schemas for the HelmRelease kind; Flux Operator installs the
 # live CRDs (helm-controller v1.7.1 ships with Flux 2.10.0).
@@ -126,6 +128,8 @@ def annotation(doc, key):
 
 
 def pod_spec(doc):
+    if doc["kind"] == "Pod":
+        return doc["spec"]
     spec = doc["spec"]["jobTemplate"]["spec"] if doc["kind"] == "CronJob" else doc["spec"]
     return spec["template"]["spec"]
 
@@ -206,31 +210,39 @@ def check_flux_root(cluster):
 
 
 def check_pod(where, pod, long_running, root_init=False):
+    pod_sc = pod.get("securityContext") or {}
     check(not pod.get("hostNetwork"), f"{where}: no host networking")
     check(not pod.get("hostPID") and not pod.get("hostIPC"), f"{where}: no host process or IPC namespaces")
     check(pod.get("automountServiceAccountToken") is False, f"{where}: no Kubernetes API token")
-    if root_init:
-        check(pod.get("securityContext", {}).get("seccompProfile", {}).get("type") == "RuntimeDefault",
-              f"{where}: a root init needs the RuntimeDefault seccomp profile")
-    else:
-        check(pod.get("securityContext", {}).get("runAsNonRoot") is True, f"{where}: run as non-root")
+    check((pod_sc.get("seccompProfile") or {}).get("type") == "RuntimeDefault",
+          f"{where}: use the RuntimeDefault seccomp profile")
+    if not root_init:
+        check(pod_sc.get("runAsNonRoot") is True and pod_sc.get("runAsUser") != 0, f"{where}: run as non-root")
     check(all("hostPath" not in v for v in pod.get("volumes", [])), f"{where}: no host directories")
-    for c in pod["containers"]:
-        sc = c.get("securityContext", {})
+    # Init containers get the same rules; only sidecars (restartPolicy Always)
+    # run long enough to need probes.
+    containers = [(c, long_running) for c in pod["containers"]]
+    containers += [(c, long_running and c.get("restartPolicy") == "Always") for c in pod.get("initContainers") or []]
+    for c, probed in containers:
+        sc = c.get("securityContext") or {}
+        caps = sc.get("capabilities") or {}
+        added = set(caps.get("add") or [])
         check(DIGEST.search(c["image"]), f"{where}: pin {c['image']} by digest")
+        check((sc.get("seccompProfile") or {"type": "RuntimeDefault"}).get("type") == "RuntimeDefault",
+              f"{where}: container {c['name']} may not change the seccomp profile")
+        check(sc.get("allowPrivilegeEscalation") is False and not sc.get("privileged") and caps.get("drop") == ["ALL"],
+              f"{where}: container {c['name']} needs the restricted securityContext")
         if root_init:
-            check(sc.get("allowPrivilegeEscalation") is False and not sc.get("privileged")
-                  and sc.get("capabilities", {}).get("drop") == ["ALL"]
-                  and set(sc["capabilities"].get("add", [])) <= ROOT_INIT_CAPABILITIES,
+            check(added <= ROOT_INIT_CAPABILITIES,
                   f"{where}: container {c['name']} may add only {', '.join(sorted(ROOT_INIT_CAPABILITIES))}")
         else:
-            check(sc.get("allowPrivilegeEscalation") is False and sc.get("readOnlyRootFilesystem") is True
-                  and sc.get("capabilities", {}).get("drop") == ["ALL"],
+            check(sc.get("readOnlyRootFilesystem") is True and not added
+                  and sc.get("runAsNonRoot") is not False and sc.get("runAsUser") != 0,
                   f"{where}: container {c['name']} needs the restricted securityContext")
         check({"requests", "limits"} <= set(c.get("resources", {})),
               f"{where}: container {c['name']} needs resource requests and limits")
         check(all("hostPort" not in p for p in c.get("ports", [])), f"{where}: no host ports")
-        if long_running:
+        if probed:
             check("readinessProbe" in c and "livenessProbe" in c,
                   f"{where}: container {c['name']} needs readiness and liveness probes")
         for env in c.get("env", []):
@@ -241,8 +253,8 @@ def check_pod(where, pod, long_running, root_init=False):
 def check_stateless(where, doc):
     if doc["kind"] == "VirtualMachine":
         volumes = doc["spec"]["template"]["spec"].get("volumes", [])
-    elif doc["kind"] in {"Deployment", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}:
-        volumes = (pod_spec(doc) if doc["kind"] != "Pod" else doc["spec"]).get("volumes", [])
+    elif doc["kind"] in POD_WORKLOADS - {"StatefulSet"}:
+        volumes = pod_spec(doc).get("volumes", [])
     else:
         return
     local = sorted({k for v in volumes for k in v if k in LOCAL_STATE})
@@ -268,10 +280,21 @@ def check_workload_folder(path):
               f"{where}: charts belong in kubernetes/infrastructure, where validation renders them")
         if doc["kind"] == "Service":
             check(doc["spec"].get("type", "ClusterIP") == "ClusterIP", f"{where}: Services stay ClusterIP")
-        if doc["kind"] in {"Deployment", "StatefulSet", "CronJob"}:
-            check_pod(where, pod_spec(doc), long_running=doc["kind"] != "CronJob",
+        if doc["kind"] in POD_WORKLOADS:
+            check_pod(where, pod_spec(doc), long_running=doc["kind"] in LONG_RUNNING,
                       root_init=bool(annotation(doc, ROOT_INIT_EXEMPTION)))
         check_stateless(where, doc)
+    # Pod Security admission backs these rules up: restricted, or baseline
+    # only for a namespace whose workload has a root-init exemption.
+    workloads = [d for d in docs if d["kind"] in POD_WORKLOADS]
+    for ns in of_kind(docs, "Namespace"):
+        name = ns["metadata"]["name"]
+        mine = [d for d in workloads if d["metadata"].get("namespace") == name]
+        if not mine:
+            continue
+        wanted = "baseline" if any(annotation(d, ROOT_INIT_EXEMPTION) for d in mine) else "restricted"
+        check((ns["metadata"].get("labels") or {}).get("pod-security.kubernetes.io/enforce") == wanted,
+              f"{path} {label(ns)}: enforce Pod Security {wanted}")
 
 
 def check_postgres(path):

@@ -73,10 +73,12 @@ So the namespace enforces Pod Security `baseline` instead of `restricted`
 allows root and a writable root filesystem, but still requires:
 
 - no host network, PID or IPC namespaces, no privileged mode, no host ports,
-  no host directories in the Pod, no API token;
+  no host directories in the Pod, no API token, for init containers too;
 - `seccompProfile: RuntimeDefault` and `allowPrivilegeEscalation: false`;
 - `capabilities.drop: [ALL]`, adding back only `CHOWN`, `DAC_OVERRIDE`,
-  `FOWNER`, `KILL`, `SETGID` and `SETUID`.
+  `FOWNER`, `KILL`, `SETGID` and `SETUID`;
+- and the namespace may enforce `baseline` only because of that annotation;
+  every other app namespace must enforce `restricted`.
 
 Its NetworkPolicies admit only Envoy on 8083, and allow egress only to DNS
 and HTTPS on public addresses (metadata and cover lookups).
@@ -132,14 +134,27 @@ CWA only adds to the library (new books, its own tables in `metadata.db`),
 and its bundled Calibre (9.x) may upgrade the database past the desktop's
 version. To go back to Calibre desktop alone:
 
-1. `kubectl --context private-home -n calibre-web scale statefulset calibre-web --replicas=0`
-   (and suspend the `calibre-web` Flux Kustomization).
+1. Stop CWA, Flux first so it can't scale it back up, and wait until the Pod
+   is gone, so nothing else writes `metadata.db` while it shuts down:
+
+   ```bash
+   kubectl --context private-home -n flux-system patch kustomization calibre-web --type merge -p '{"spec":{"suspend":true}}'
+   kubectl --context private-home -n calibre-web scale statefulset calibre-web --replicas=0
+   kubectl --context private-home -n calibre-web wait --for=delete pod/calibre-web-0 --timeout=120s
+   ```
+
 2. Either keep using the library as is, or restore the pre-CWA copy:
    `mv /mnt/pool/share/books /mnt/pool/share/books-cwa-<date>` and
    `tar -C /mnt/pool/share -xf <vault>/calibre-pre-cwa-<date>.tar`.
 3. Open the library in Calibre desktop.
 
 To take server-3 out of the cluster: drain and delete the node, then on
-server-3 `sudo systemctl disable --now k3s` and remove `/etc/rancher/k3s`,
-`/var/lib/homelab-k3s`, `/var/lib/rancher/k3s`, `/etc/systemd/system/k3s.service`
-and `/usr/local/bin/k3s`. Docker's stacks aren't affected.
+server-3 `sudo systemctl disable --now k3s`. The unit uses `KillMode=process`,
+so K3s's containerd, its containers and their mounts outlive it. Stop them
+with K3s's `k3s-killall.sh`, which only touches K3s's processes and mounts
+(the install script at https://get.k3s.io writes it; don't kill
+`containerd-shim` processes by name, since Docker's containers use them too).
+Then remove `/etc/rancher/k3s`,
+`/var/lib/homelab-k3s`, `/var/lib/rancher/k3s`,
+`/etc/systemd/system/k3s.service` and `/usr/local/bin/k3s`. Docker's stacks
+and its own containerd aren't affected.
