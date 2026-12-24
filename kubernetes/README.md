@@ -30,6 +30,8 @@ how Flux Operator, Flux and Mission Control fit together.
   Setup: [kaneo.md](../docs/kubernetes/kaneo.md).
 - `apps/twenty`: multi-workspace CRM with one server, worker and Redis replica.
   [Required inputs](#twenty-inputs).
+- `apps/calibre-web`: Calibre-Web Automated over the NAS's Calibre library,
+  pinned to the NAS node (`docs/kubernetes/calibre-web.md`).
 - `apps/countdown` and `apps/quotes`: private-home's two-replica Countdown and
   Quotes, moved from server-1's Compose; Quotes uses the cluster's PostgreSQL
   (`databases/private-home-postgres`, two instances, backed up to B2).

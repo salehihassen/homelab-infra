@@ -79,3 +79,26 @@ spec:
         name: cluster-settings
   prune: false
   wait: true
+---
+# Calibre-Web Automated over the NAS's Calibre library, pinned to the NAS
+# node (docs/kubernetes/calibre-web.md).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: calibre-web
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: envoy-gateway
+  interval: 10m
+  retryInterval: 1m
+  timeout: 15m
+  path: ./kubernetes/apps/calibre-web
+  sourceRef: {kind: GitRepository, name: flux-system}
+  # PRIVATE_ZONE, for the HTTPRoute's hostname.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true

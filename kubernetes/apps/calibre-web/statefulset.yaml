@@ -1,0 +1,79 @@
+# Calibre-Web Automated over the NAS's existing Calibre library
+# (docs/kubernetes/calibre-web.md). One replica, pinned to the NAS node by
+# its volumes and the selector below: if that node is down, so is this.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: calibre-web
+  annotations:
+    homelab.example/root-init-exemption: >-
+      CWA's s6 init runs as root in the container to renumber its user to the
+      library's owner and set up cron; its services then run as that user.
+      No host access; only the capabilities that init needs.
+spec:
+  replicas: 1
+  serviceName: calibre-web
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: calibre-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: calibre-web
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+        homelab.example/nas: "true"
+      tolerations:
+        - {key: homelab.example/nas, operator: Equal, value: "true", effect: NoSchedule}
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      # Let calibre finish writing metadata.db.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: calibre-web
+          image: crocodilestick/calibre-web-automated:v4.0.8@sha256:5e00373854247750cc3e4479b492ae09293ff5e06ed10177f226634d97888679
+          env:
+            # The library's owner on the NAS.
+            - {name: PUID, value: "1000"}
+            - {name: PGID, value: "1000"}
+            - {name: TZ, value: America/New_York}
+            # The library is on a FUSE pool: poll instead of inotify, and
+            # skip the recursive chown of the mounted folders.
+            - {name: NETWORK_SHARE_MODE, value: "true"}
+          ports:
+            - {name: http, containerPort: 8083}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: library, mountPath: /calibre-library}
+            - {name: ingest, mountPath: /cwa-book-ingest}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "2", memory: 3Gi}
+          # The first start unpacks Calibre's binaries.
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /login, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        - name: config
+          persistentVolumeClaim: {claimName: config}
+        - name: library
+          persistentVolumeClaim: {claimName: library}
+        - name: ingest
+          persistentVolumeClaim: {claimName: ingest}

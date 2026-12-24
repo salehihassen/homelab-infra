@@ -35,6 +35,11 @@ SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|CLIENT_URL")
 # says why in this annotation.
 LOCAL_STATE = {"hostPath", "persistentVolumeClaim", "local", "dataVolume", "hostDisk"}
 LOCAL_STATE_EXEMPTION = "homelab.example/local-state-exemption"
+# An image whose init must run as root to drop to its user (s6-overlay images
+# such as LinuxServer's) says why in this annotation. It may then run as root
+# with a writable root filesystem and these capabilities, but nothing else.
+ROOT_INIT_EXEMPTION = "homelab.example/root-init-exemption"
+ROOT_INIT_CAPABILITIES = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "homelab-infra/kubernetes"
 # Validation-only schemas for the HelmRelease kind; Flux Operator installs the
 # live CRDs (helm-controller v1.7.1 ships with Flux 2.10.0).
@@ -200,17 +205,28 @@ def check_flux_root(cluster):
           f"{where}: Flux's shared network allowances must not include the dashboard")
 
 
-def check_pod(where, pod, long_running):
+def check_pod(where, pod, long_running, root_init=False):
     check(not pod.get("hostNetwork"), f"{where}: no host networking")
+    check(not pod.get("hostPID") and not pod.get("hostIPC"), f"{where}: no host process or IPC namespaces")
     check(pod.get("automountServiceAccountToken") is False, f"{where}: no Kubernetes API token")
-    check(pod.get("securityContext", {}).get("runAsNonRoot") is True, f"{where}: run as non-root")
+    if root_init:
+        check(pod.get("securityContext", {}).get("seccompProfile", {}).get("type") == "RuntimeDefault",
+              f"{where}: a root init needs the RuntimeDefault seccomp profile")
+    else:
+        check(pod.get("securityContext", {}).get("runAsNonRoot") is True, f"{where}: run as non-root")
     check(all("hostPath" not in v for v in pod.get("volumes", [])), f"{where}: no host directories")
     for c in pod["containers"]:
         sc = c.get("securityContext", {})
         check(DIGEST.search(c["image"]), f"{where}: pin {c['image']} by digest")
-        check(sc.get("allowPrivilegeEscalation") is False and sc.get("readOnlyRootFilesystem") is True
-              and sc.get("capabilities", {}).get("drop") == ["ALL"],
-              f"{where}: container {c['name']} needs the restricted securityContext")
+        if root_init:
+            check(sc.get("allowPrivilegeEscalation") is False and not sc.get("privileged")
+                  and sc.get("capabilities", {}).get("drop") == ["ALL"]
+                  and set(sc["capabilities"].get("add", [])) <= ROOT_INIT_CAPABILITIES,
+                  f"{where}: container {c['name']} may add only {', '.join(sorted(ROOT_INIT_CAPABILITIES))}")
+        else:
+            check(sc.get("allowPrivilegeEscalation") is False and sc.get("readOnlyRootFilesystem") is True
+                  and sc.get("capabilities", {}).get("drop") == ["ALL"],
+                  f"{where}: container {c['name']} needs the restricted securityContext")
         check({"requests", "limits"} <= set(c.get("resources", {})),
               f"{where}: container {c['name']} needs resource requests and limits")
         check(all("hostPort" not in p for p in c.get("ports", [])), f"{where}: no host ports")
@@ -253,7 +269,8 @@ def check_workload_folder(path):
         if doc["kind"] == "Service":
             check(doc["spec"].get("type", "ClusterIP") == "ClusterIP", f"{where}: Services stay ClusterIP")
         if doc["kind"] in {"Deployment", "StatefulSet", "CronJob"}:
-            check_pod(where, pod_spec(doc), long_running=doc["kind"] != "CronJob")
+            check_pod(where, pod_spec(doc), long_running=doc["kind"] != "CronJob",
+                      root_init=bool(annotation(doc, ROOT_INIT_EXEMPTION)))
         check_stateless(where, doc)
 
 
