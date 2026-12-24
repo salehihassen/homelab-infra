@@ -36,7 +36,9 @@ kubectl plugin), or delete the primary's Pod and let the operator fail over.
 **Backups** go to a Backblaze B2 bucket through CloudNativePG's built-in
 Barman support: WAL continuously, a base backup every night at 02:30
 (`scheduled-backup.yaml`), kept for 30 days, so a restore can reach any point
-in that window. Restoring means creating a new `Cluster` with
+in that window. That support needs the Barman Cloud tools, which only
+CloudNativePG's `system` images ship, so this `Cluster` runs one, unlike
+public-edge's `minimal` image. Restoring means creating a new `Cluster` with
 `bootstrap.recovery` from the same object store
 ([CloudNativePG recovery](https://cloudnative-pg.io/documentation/current/recovery/)).
 Check archiving with
