@@ -78,6 +78,7 @@ spec:
               - kubernetes/apps/countdown
               - kubernetes/apps/quotes
               - kubernetes/apps/calibre-web
+              - kubernetes/apps/mcphub
               - kubernetes/infrastructure/cloudnative-pg
               - kubernetes/databases/private-home-postgres
       - target:

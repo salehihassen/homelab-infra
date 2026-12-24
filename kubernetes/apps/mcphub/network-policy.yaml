@@ -1,0 +1,10 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+# No Pod ingress or egress is needed for the stdio toy. Use an authenticated
+# Kubernetes loopback port-forward. Add ingress from the shared gateway only
+# when its private HTTPS route is reviewed; this does not expose the Service.
