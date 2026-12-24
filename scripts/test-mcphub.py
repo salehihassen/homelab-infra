@@ -20,7 +20,9 @@ def docker(*args, **kwargs):
 with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
     scratch = Path(directory)
     secrets_dir = scratch / "harness-keys"
-    secrets_dir.mkdir(mode=0o755)
+    secrets_dir.mkdir()
+    # Allow the container UID to traverse the bind even under umask 0077.
+    secrets_dir.chmod(0o755)
     env = {"ADMIN_PASSWORD": secrets.token_hex(24), "JWT_SECRET": secrets.token_hex(32)}
     for filename in ("reader-token", "writer-token"):
         file = secrets_dir / filename

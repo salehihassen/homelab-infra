@@ -114,25 +114,33 @@ No NodePort, LoadBalancer, host port or host-network workload is added.
 ## Private HTTPS and activation
 
 The pilot adds no Gateway route, DNS record, listener or certificate. To
-activate private HTTPS, use the existing shared Envoy Gateway:
+activate private HTTPS, follow [Adding a site](gateway.md#adding-a-site)
+for the shared Envoy Gateway.
 
-1. Create an HTTPRoute in `mcphub`, referencing the actual shared Gateway and
-   sending the chosen private hostname to `mcphub` port 3000. Verify its listener
-   permits routes from this namespace; keep external hostname inputs outside Git.
-2. Add a narrowly selected ingress NetworkPolicy from that Gateway's actual
-   namespace **and** data-plane Pod labels to TCP 3000. If the Gateway's egress
-   policy is restricted, add the matching backend permission there too.
-3. Preserve `Authorization` and streaming responses. Do not disable MCPHub bearer
+1. Add an HTTPRoute to the app's `kustomization.yaml`. Route
+   `mcphub.${PRIVATE_ZONE}` to Service `mcphub` on port 3000 and verify that
+   the HTTPS listener accepts routes from this namespace.
+2. In `kubernetes/clusters/private-home/mcphub.yaml`, set
+   `spec.dependsOn: [{name: envoy-gateway}]` for the Gateway API CRDs and
+   `spec.postBuild.substituteFrom: [{kind: Secret, name: cluster-settings}]`
+   for `${PRIVATE_ZONE}`. Keep the actual zone outside Git.
+3. Allow ingress to TCP 3000 only from the Gateway namespace **and** proxy
+   Pod labels. Add matching egress to the MCPHub Pods in
+   `kubernetes/infrastructure/gateway/network-policy.yaml`.
+4. Preserve `Authorization` and streaming responses. Do not disable MCPHub bearer
    authentication. Management APIs live under `/api/*`; `/mcp-admin` is disabled
    by default. These personal keys use owner `admin`, so legacy SSE advertises
    **`/admin/messages`** for follow-up JSON-RPC POSTs. A path-restricted route
    must forward `/admin/messages` as well as `/sse/*`; do not block it as an
    administrative API. Alternatively, expose only Streamable HTTP `/mcp/*`.
    Keep actual management APIs off the harness route where practical.
-4. Test trusted TLS and access from a tailnet client, denied non-tailnet access,
-   both harness scopes, and SSE/HTTP streaming through the actual proxy.
-5. Change `mcphub.yaml` to `suspend: false` only after these inputs are reviewed.
-   No private/public-cluster identities, datastore or kubeconfig are shared.
+5. Create site-specific A and AAAA records pointing to each ingress node's
+   Tailscale addresses. The zone wildcard points to server-1.
+6. After provisioning the bootstrap Secret and reviewing the changes, run
+   `bash scripts/validate-kubernetes.sh` and set `suspend: false` in
+   `mcphub.yaml`. Once Flux reconciles, verify trusted TLS from a tailnet
+   client, denied non-tailnet access, both harness scopes and streaming
+   through the proxy for each enabled transport.
 
 ## Local checks and lifecycle
 
@@ -152,6 +160,19 @@ Pause Flux before manual maintenance. Suspending alone does not stop a running
 Deployment. To stop the pilot, suspend its Flux Kustomization and scale only
 `deployment/mcphub` to zero. With `prune: false`, removing its Git entry does not
 remove existing resources. Keep its namespace/Secret until explicitly retired.
+
+Retire the app folder in two merges. First remove the Flux Kustomization
+`mcphub.yaml` and its entry in the cluster's `kustomization.yaml`, and drop
+`kubernetes/apps/mcphub` from `sparseCheckout` in `flux-instance.yaml`.
+After merging, wait until the following command no longer lists the folder.
+
+```bash
+kubectl --context private-home -n flux-system get gitrepository flux-system -o jsonpath='{.spec.sparseCheckout}'
+```
+
+Only then delete `kubernetes/apps/mcphub` in a second PR. Deleting a folder
+still listed by the live source breaks every Flux fetch for private-home.
+
 No backup schedule or production integration is enabled by this change. There
 is no application data worth backing up; protect the external bootstrap inputs
 through the private cluster's existing Secret/datastore recovery process.
