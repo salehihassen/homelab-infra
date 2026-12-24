@@ -75,6 +75,10 @@ spec:
               - kubernetes/infrastructure/cert-manager-porkbun
               - kubernetes/infrastructure/envoy-gateway
               - kubernetes/infrastructure/gateway
+              - kubernetes/apps/countdown
+              - kubernetes/apps/quotes
+              - kubernetes/infrastructure/cloudnative-pg
+              - kubernetes/databases/private-home-postgres
       - target:
           kind: Kustomization
           name: flux-system

@@ -29,6 +29,12 @@ DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 IMAGE_ARG = re.compile(r"^--[a-z0-9-]*image=(.+)$")
 HELM_LAYER = {"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"}
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|CLIENT_URL")
+# Volumes that keep data on one node, or on a volume bound to one. Only a
+# StatefulSet may use them, so any other workload can move to another node and
+# come back in the same state. A workload that must keep local state anyway
+# says why in this annotation.
+LOCAL_STATE = {"hostPath", "persistentVolumeClaim", "local", "dataVolume", "hostDisk"}
+LOCAL_STATE_EXEMPTION = "homelab.example/local-state-exemption"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "homelab-infra/kubernetes"
 # Validation-only schemas for the HelmRelease kind; Flux Operator installs the
 # live CRDs (helm-controller v1.7.1 ships with Flux 2.10.0).
@@ -177,6 +183,13 @@ def check_flux_root(cluster):
               f"{where}: Kustomization {name} must not prune and must wait for health")
         for dep in child.get("dependsOn", []):
             check(dep["name"] in children, f"{where}: {name} depends on unknown {dep['name']}")
+        # An override that matches no container is silently ignored.
+        if child.get("images"):
+            used = {re.sub(r":[^/]*$", "", c["image"].split("@")[0]) for d in render(path)
+                    if d["kind"] in {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
+                    for c in pod_spec(d).get("initContainers", []) + pod_spec(d)["containers"]}
+            for image in child["images"]:
+                check(image["name"] in used, f"{where}: {name} overrides image {image['name']}, which {path} doesn't use")
 
     dashboard = next(p for p in of_kind(docs, "NetworkPolicy")
                      if p["spec"]["podSelector"].get("matchLabels", {}).get("app.kubernetes.io/name") == "flux-operator")
@@ -209,6 +222,19 @@ def check_pod(where, pod, long_running):
                 check("valueFrom" in env, f"{where}: {env['name']} must come from a Secret or ConfigMap")
 
 
+def check_stateless(where, doc):
+    if doc["kind"] == "VirtualMachine":
+        volumes = doc["spec"]["template"]["spec"].get("volumes", [])
+    elif doc["kind"] in {"Deployment", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}:
+        volumes = (pod_spec(doc) if doc["kind"] != "Pod" else doc["spec"]).get("volumes", [])
+    else:
+        return
+    local = sorted({k for v in volumes for k in v if k in LOCAL_STATE})
+    check(not local or annotation(doc, LOCAL_STATE_EXEMPTION),
+          f"{where}: {', '.join(local)} keeps state on one node; use a StatefulSet, keep the state elsewhere, "
+          f"or give the reason in a {LOCAL_STATE_EXEMPTION} annotation")
+
+
 def check_workload_folder(path):
     docs = render(path)
     namespaces = {d["metadata"]["namespace"] for d in docs if d["metadata"].get("namespace")}
@@ -228,29 +254,40 @@ def check_workload_folder(path):
             check(doc["spec"].get("type", "ClusterIP") == "ClusterIP", f"{where}: Services stay ClusterIP")
         if doc["kind"] in {"Deployment", "StatefulSet", "CronJob"}:
             check_pod(where, pod_spec(doc), long_running=doc["kind"] != "CronJob")
+        check_stateless(where, doc)
 
 
-def check_postgres(path="kubernetes/databases/postgres"):
+def check_postgres(path):
     docs = render(path)
     for entry in sorted((ROOT / path / "app-databases").glob("*/kustomization.yaml")):
         docs += render(str(entry.parent.relative_to(ROOT)))
     cluster = of_kind(docs, "Cluster")[0]
     spec = cluster["spec"]
-    check(spec["instances"] == 1, "PostgreSQL: one instance until a second storage node exists")
+    where = f"PostgreSQL {path}"
+    check(spec["instances"] == 1 or spec["affinity"].get("podAntiAffinityType") == "required",
+          f"{where}: put each instance on its own node")
     check(annotation(cluster, "kustomize.toolkit.fluxcd.io/prune") == "disabled",
-          "PostgreSQL: Flux must never prune the Cluster (that deletes its data volume)")
-    check(DIGEST.search(spec["imageName"]), "PostgreSQL: pin imageName by digest")
-    check(spec.get("enableSuperuserAccess") is not True, "PostgreSQL: no network superuser login")
-    check({"requests", "limits"} <= set(spec.get("resources", {})), "PostgreSQL: set resource requests and limits")
+          f"{where}: Flux must never prune the Cluster (that deletes its data volume)")
+    check(DIGEST.search(spec["imageName"]), f"{where}: pin imageName by digest")
+    check(spec.get("enableSuperuserAccess") is not True, f"{where}: no network superuser login")
+    check({"requests", "limits"} <= set(spec.get("resources", {})), f"{where}: set resource requests and limits")
     check(spec["affinity"]["nodeSelector"].get("homelab.example/local-storage") == "true",
-          "PostgreSQL: pin the instance to the local-storage node")
+          f"{where}: pin the instances to the local-storage nodes")
     storage = {d["metadata"]["name"]: d for d in of_kind(docs, "StorageClass")}.get(spec["storage"]["storageClass"])
     check(storage is not None and storage["reclaimPolicy"] == "Retain"
           and storage["volumeBindingMode"] == "WaitForFirstConsumer",
-          "PostgreSQL: its StorageClass must retain data on the node that holds it")
+          f"{where}: its StorageClass must retain data on the node that holds it")
 
     roles = {r["spec"]["name"]: r["spec"] for r in of_kind(docs, "DatabaseRole")}
+    hba = spec["postgresql"].get("pg_hba", [])
     for name, role in roles.items():
+        # The role's own database first, then a reject for every other one.
+        own = [d["spec"]["name"] for d in of_kind(docs, "Database") if d["spec"]["owner"] == name]
+        check((own and all(f"host {db} {name} all scram-sha-256" in hba for db in own)
+               and f"host all {name} all reject" in hba
+               and max(hba.index(f"host {db} {name} all scram-sha-256") for db in own)
+               < hba.index(f"host all {name} all reject")),
+              f"PostgreSQL role {name}: pg_hba must let it open only its own database")
         check(role.get("passwordSecret", {}).get("name"), f"PostgreSQL role {name}: password comes from a Secret")
         check(not role.get("superuser") and not role.get("createrole") and not role.get("bypassrls"),
               f"PostgreSQL role {name}: app roles get no admin privileges")
@@ -334,9 +371,9 @@ def check_twenty():
 
 # Variables substituted from the cluster-settings Secret: by the root
 # Kustomization in cluster roots, and in folders whose Flux Kustomization
-# sets postBuild (routing names only).
-CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}")
-ROUTING_SETTINGS = ("${PRIVATE_ZONE}",)
+# sets postBuild (names and addresses only).
+CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}", "${DOCKER_HUB_REGISTRY}")
+ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${POSTGRES_BACKUP_BUCKET}", "${POSTGRES_BACKUP_ENDPOINT}")
 
 
 @cache
@@ -391,7 +428,8 @@ def main():
         check_flux_root(cluster)
     for path in workloads:
         check_workload_folder(path)
-    check_postgres()
+    for path in ("kubernetes/databases/postgres", "kubernetes/databases/private-home-postgres"):
+        check_postgres(path)
     check_twenty()
     for path in folders("kubernetes/infrastructure"):
         check_infrastructure_images(path)

@@ -3,7 +3,8 @@
 The public cluster runs one PostgreSQL 18 instance, managed by the
 [CloudNativePG](https://cloudnative-pg.io) operator, for all of its apps. Each
 app gets its own role and database; apps never share credentials, and there is
-no network superuser login.
+no network superuser login. private-home has its own two-instance Cluster
+built the same way; see [private-home apps](private-home-apps.md#the-clusters-postgresql).
 
 | Git path | What it holds |
 |---|---|
@@ -44,6 +45,8 @@ no superuser password: administer through `kubectl exec` into the primary Pod.
 
 1. **Git:** add `app-databases/<app>.yaml` (copy `kaneo.yaml`, change the
    names) and list it in `kubernetes/databases/postgres/kustomization.yaml`.
+   Add `host <app> <app> all scram-sha-256` and `host all <app> all reject` to
+   the Cluster's `pg_hba`, so the role can open only its own database.
 2. **Password Secret in the `postgres` namespace.** CloudNativePG needs the
    `kubernetes.io/basic-auth` type, and only watches Secrets labelled
    `cnpg.io/reload=true` for later password changes:

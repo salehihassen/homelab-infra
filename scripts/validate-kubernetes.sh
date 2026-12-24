@@ -17,7 +17,9 @@ mkdir -p "$schema_cache"
 
 render() {
   kustomize build "$1" | sed -e "s|\${GIT_REPOSITORY_URL}|${placeholder_git_url}|g" \
-    -e "s|\${CONTAINER_REGISTRY}|ghcr.io/example|g" -e "s|\${PRIVATE_ZONE}|private.example|g"
+    -e "s|\${CONTAINER_REGISTRY}|ghcr.io/example|g" -e "s|\${DOCKER_HUB_REGISTRY}|docker.io/example|g" \
+    -e "s|\${PRIVATE_ZONE}|private.example|g" -e "s|\${POSTGRES_BACKUP_BUCKET}|backups-example|g" \
+    -e "s|\${POSTGRES_BACKUP_ENDPOINT}|https://s3.example.com|g"
 }
 
 check_schemas() {

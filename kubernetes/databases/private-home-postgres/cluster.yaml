@@ -1,0 +1,54 @@
+# Shared PostgreSQL for private-home's apps, run by the CloudNativePG operator
+# (docs/kubernetes/private-home-apps.md). Apps get their roles and databases
+# from app-databases/.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  # A primary and a streaming replica, each on its own node's disk. If the
+  # primary's node fails, the operator promotes the replica.
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie@sha256:ec2ed3404e89fff99643901b58a2a34c46a46345fe69a3d96500b82f995c327b
+  enableSuperuserAccess: false
+  storage:
+    storageClass: local-retain
+    size: 5Gi
+  affinity:
+    nodeSelector:
+      homelab.example/cluster: private-home
+      homelab.example/local-storage: "true"
+    # Two instances on one node would fail together.
+    podAntiAffinityType: required
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  postgresql:
+    # Each app's role may open only its own database.
+    pg_hba:
+      - host quotes quotes all scram-sha-256
+      - host all quotes all reject
+    parameters:
+      shared_buffers: 64MB
+      max_connections: "50"
+  # WAL and nightly base backups go to a B2 bucket (scheduled-backup.yaml).
+  # The bucket and endpoint come from the cluster-settings Secret, the key from
+  # Secret postgres-backup, created by hand.
+  backup:
+    retentionPolicy: 30d
+    barmanObjectStore:
+      destinationPath: s3://${POSTGRES_BACKUP_BUCKET}/private-home
+      endpointURL: ${POSTGRES_BACKUP_ENDPOINT}
+      s3Credentials:
+        accessKeyId: {name: postgres-backup, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: postgres-backup, key: ACCESS_SECRET_KEY}
+      wal: {compression: gzip}
+      data: {compression: gzip}
+  # B2 rejects the checksum headers newer AWS clients send by default.
+  env:
+    - name: AWS_REQUEST_CHECKSUM_CALCULATION
+      value: when_required
+    - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+      value: when_required

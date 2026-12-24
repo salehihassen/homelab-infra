@@ -1,0 +1,69 @@
+# Countdown timer page, moved from server-1's Compose stack. Stateless: one
+# Go binary serving one template, so a replica can run on any node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: countdown
+spec:
+  replicas: 2
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: countdown
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: countdown
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+      # One replica per node where possible; both still run with one node left.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: countdown
+      securityContext:
+        # The image sets no user; it only reads its template.
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: countdown
+          image: countdown-timer:0.1@sha256:d8fca34edc48e42862ce1ad2e9e28a77a568d1fe27981e802c501941e3894853
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+---
+# A drain takes one replica at a time; unready replicas may still be
+# evicted, so a drain never waits on them.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: countdown
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: countdown

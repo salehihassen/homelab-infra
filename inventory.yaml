@@ -30,6 +30,18 @@ kubernetes:
         urls: [speak.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: /opt/speakable on server-1 (config, client key; backup/host.yaml)
+      countdown:
+        urls: [countdown.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: none (stateless)
+      quotes:
+        urls: [quote.PRIVATE_ZONE, quotes.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: database quotes in the cluster's PostgreSQL; password in Secrets quotes/quotes-db and postgres/quotes-db-password
+      postgres:
+        urls: []
+        exposure: []   # ClusterIP only
+        inputs: Secret postgres/postgres-backup (B2 key); bucket in cluster-settings; data on server-4 and server-5
 
 hosts:
   server-1:

@@ -25,6 +25,8 @@ spec:
     pg_hba:
       - host twenty twenty all scram-sha-256
       - host all twenty all reject
+      - host kaneo kaneo all scram-sha-256
+      - host all kaneo all reject
     parameters:
       shared_buffers: 64MB
       max_connections: "50"

@@ -28,10 +28,19 @@ are from the earlier StatefulSet run.
   CRD definitions are excluded from Kubeconform and accepted by the actual API.
 - The contract checker (`scripts/check-kubernetes.py`) enforces protected
   persistence, restricted runtime, health/resource settings, default-deny
-  NetworkPolicies and no public workload listeners. For PostgreSQL it requires
-  one CloudNativePG `Cluster` instance with a digest-pinned image, no
-  superuser access, a retained local StorageClass, and app roles and databases
-  that take passwords from Secrets and are retained when removed from Git.
+  NetworkPolicies and no public workload listeners. For each PostgreSQL
+  `Cluster` it requires a digest-pinned image, no superuser access, a retained
+  local StorageClass, every instance on its own node, and app roles and
+  databases that take passwords from Secrets, are retained when removed from
+  Git, and whose `pg_hba` lines admit each role only to its own database.
+- Only StatefulSets may keep state on a node: a Deployment, DaemonSet, Job,
+  CronJob, Pod or VirtualMachine in `kubernetes/apps`, `databases` or `storage`
+  fails if it mounts a `hostPath`, `persistentVolumeClaim`, `local`,
+  `dataVolume` or `hostDisk` volume, so it can be rescheduled on any node in
+  the same state. `emptyDir` scratch space is allowed, since it never outlives
+  the Pod. A workload that must keep local state anyway gives the reason in a
+  `homelab.example/local-state-exemption` annotation. Vendored operators in
+  `kubernetes/infrastructure` are not checked.
 - Operator and public-root renders are validated against pinned operator and
   Flux schemas. Contracts require the source and Kustomize controllers (plus
   the Helm controller where a cluster installs pinned charts),
