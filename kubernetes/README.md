@@ -94,6 +94,6 @@ Worker probes check process identity only; Redis queue state is outside the exis
 ## MCPHub pilot
 
 The private-home [MCPHub pilot](../docs/kubernetes/mcphub.md) uses a
-Deployment without an application PVC or database, with a disposable stdio MCP
+Deployment with a dedicated database in the shared PostgreSQL cluster, a toy stdio MCP
 and separate read-only/read-write harness keys. Flux reconciles the pilot
 behind the private Gateway. Only scoped MCP and SSE paths are routed.

@@ -1,0 +1,34 @@
+# Password must match the app connection Secret (docs/kubernetes/mcphub.md).
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: mcphub
+spec:
+  cluster: {name: postgres}
+  name: mcphub
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  replication: false
+  bypassrls: false
+  inherit: false
+  inRoles: []
+  # One four-connection pool plus headroom for migration and reconnects.
+  connectionLimit: 8
+  passwordSecret: {name: mcphub-db-password}
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: mcphub
+spec:
+  cluster: {name: postgres}
+  name: mcphub
+  owner: mcphub
+  databaseReclaimPolicy: retain
+  # Have CNPG install these so the app role needs no elevated privileges.
+  extensions:
+    - name: uuid-ossp
+    - name: vector

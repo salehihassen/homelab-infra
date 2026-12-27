@@ -25,6 +25,7 @@
     }
   ],
   "systemConfig": {
+    "activityLog": {"storeToolPayload": false},
     "routing": {
       "enableGlobalRoute": false,
       "enableGroupNameRoute": true,
