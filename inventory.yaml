@@ -122,18 +122,6 @@ stacks:
       data: [/opt/protonmail-bridge]
       backup: files + Gluon SQLite copies + saved image
       exposure: [tailnet]   # IMAP gateway allowlists specific tailnet clients
-    quotes:
-      services: [quotes]
-      urls: [QUOTE_DOMAIN, QUOTES_DOMAIN]
-      data: [postgres:ductape, /opt/postgresql/quotes.env]
-      backup: pg_dump
-      exposure: [tailnet, loopback]
-    countdown:
-      services: [countdown-timer]
-      urls: [COUNTDOWN_DOMAIN]
-      data: []
-      backup: stateless
-      exposure: [tailnet, lan]   # 8081 embedded by a Home Assistant panel
     jobsmith:
       services: [jobsmith]
       urls: [JOBSMITH_DOMAIN]
