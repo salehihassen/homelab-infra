@@ -90,3 +90,10 @@ DNS/TLS routing to Twenty. Claim the first workspace privately and promote only
 the operator's verified `core."user"` row with `"canAccessFullAdminPanel"=true`;
 multi-workspace mode does not grant instance admin automatically.
 Worker probes check process identity only; Redis queue state is outside the existing backups.
+
+## MCPHub pilot
+
+The opt-in private-home [MCPHub pilot](../docs/kubernetes/mcphub.md) uses a
+Deployment without an application PVC or database, with a disposable stdio MCP
+and separate read-only/read-write harness keys. Its Flux reconciliation stays
+suspended pending bootstrap inputs and private-ingress review.

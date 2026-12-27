@@ -1,0 +1,38 @@
+{
+  "mcpServers": {
+    "toy": {
+      "id": "5e50799c-5b6c-4c66-8832-9972bda33e09",
+      "command": "node",
+      "args": ["/etc/mcphub/toy-mcp.cjs"],
+      "owner": "admin",
+      "visibility": "private"
+    }
+  },
+  "groups": [
+    {
+      "id": "2ee2bc2b-157e-470d-a603-7cd87bb366d9",
+      "name": "toy-read",
+      "owner": "admin",
+      "visibility": "private",
+      "servers": [{"name": "toy", "tools": ["get_message"], "prompts": [], "resources": []}]
+    },
+    {
+      "id": "a9652d49-328b-4f1f-b6d8-33720770242b",
+      "name": "toy-write",
+      "owner": "admin",
+      "visibility": "private",
+      "servers": [{"name": "toy", "tools": ["get_message", "set_message"], "prompts": [], "resources": []}]
+    }
+  ],
+  "systemConfig": {
+    "routing": {
+      "enableGlobalRoute": false,
+      "enableGroupNameRoute": true,
+      "enableBearerAuth": true,
+      "skipAuth": false
+    },
+    "auth": {"allowRegistration": false},
+    "oauthServer": {"enabled": false},
+    "smartRouting": {"enabled": false}
+  }
+}

@@ -1,0 +1,96 @@
+# Disposable file-mode pilot: each process starts from the reviewed seed.
+# No application PVC, database, runtime package download or external MCP.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcphub
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcphub
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mcphub
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcphub
+          image: samanhappy/mcphub:1.3.15@sha256:f7fc765d6f8a70647ed8cbd9a94194f9afbf44a80beaa947579ddd5bb0b28f0b
+          # Bypass the image's npm-configuring entrypoint. No Corepack/npm
+          # bootstrap or writable installation tree is needed.
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              umask 077
+              node /etc/mcphub/bootstrap.cjs /etc/mcphub/settings.json /app/data/mcp_settings.json /run/mcphub-secrets
+              exec node dist/index.js
+          env:
+            - {name: NODE_ENV, value: production}
+            - {name: MCPHUB_HOST, value: 0.0.0.0}
+            - {name: MCPHUB_SETTING_PATH, value: /app/data/mcp_settings.json}
+            - {name: HOME, value: /tmp}
+            - {name: USE_DB, value: "false"}
+            - {name: DISABLE_WEB, value: "true"}
+            - {name: DISABLE_UPDATE_CHECK, value: "true"}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mcphub-bootstrap, key: admin-password}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: mcphub-bootstrap, key: jwt-secret}
+          ports:
+            - {name: http, containerPort: 3000}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          startupProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: config, mountPath: /etc/mcphub, readOnly: true}
+            - {name: harness-keys, mountPath: /run/mcphub-secrets, readOnly: true}
+            - {name: runtime, mountPath: /app/data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: mcphub-config}
+        - name: harness-keys
+          secret:
+            secretName: mcphub-bootstrap
+            defaultMode: 0440
+            items:
+              - {key: reader-token, path: reader-token}
+              - {key: writer-token, path: writer-token}
+        - name: runtime
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}

@@ -1,0 +1,16 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: mcphub
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/mcphub
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+  # Opt-in pilot. Provision the external Secret, then review the ingress
+  # against the current main branch before activating this reconciliation.
+  suspend: true
