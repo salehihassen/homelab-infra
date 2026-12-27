@@ -1,0 +1,11 @@
+# Hermes Agent Webapp (experimental): dashboard basic-auth sign-in, voice relay
+# over WebSocket. Backend publishes only on loopback (/opt/hermes/compose.yaml).
+https://{$HERMES_DOMAIN} {
+	bind {$CADDY_BIND_ADDRESSES}
+	request_body {
+		max_size 32MB
+	}
+	reverse_proxy http://127.0.0.1:8921 {
+		header_up -Tailscale-*
+	}
+}

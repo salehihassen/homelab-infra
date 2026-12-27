@@ -213,4 +213,5 @@ stacks:
   # Running on server-1 but outside hosts/server-1 (development or separately owned).
   server-1-unmanaged:
     t3code: {path: ~/apps/t3code, note: host process on 3773, routed by caddy (T3C_DOMAIN)}
+    hermes: {path: /opt/hermes, note: own Compose project on loopback 8921, routed by caddy (HERMES_DOMAIN), no nightly backup}
     demos: {note: condenseit-pr1-demo, model-a/b-surface-select, jobsmith-*-demo containers}
