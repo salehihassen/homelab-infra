@@ -52,6 +52,11 @@ async function rpc(route, key, method, params, session) {
 }
 
 const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'negative-check', version: '1' } };
+if (process.argv[2] === 'revoked') {
+  assert.equal((await rpc('/mcp/toy-read', reader, 'initialize', init)).status, 401);
+  console.log('Disabled reader key rejected after replacement.');
+  process.exit(0);
+}
 for (const key of [null, 'invalid-token']) {
   assert.equal((await rpc('/mcp/toy-read', key, 'initialize', init)).status, 401);
 }

@@ -32,12 +32,13 @@ settings.bearerKeys = groups.map((name, i) => ({
   tokenHash: createHash('sha256').update(tokens[i]).digest('hex'),
 }));
 fs.mkdirSync(path.dirname(outputPath), { recursive: true, mode: 0o700 });
-fs.writeFileSync(outputPath, JSON.stringify(settings, null, 2), { mode: 0o600 });
+class SeedError extends Error {}
 
 // MCPHub 1.3.15 imports bearer scopes verbatim but generates new group IDs.
 // Insert the groups with their seed UUIDs before its first import. The importer
 // skips existing names. Never recreate groups deleted from a populated DB.
-async function prepareGroups() {
+async function prepareImport() {
+  const { BearerKey } = await import('/app/dist/db/entities/BearerKey.js');
   const { initializeDatabase, closeDatabase } = await import('/app/dist/db/connection.js');
   const { Group } = await import('/app/dist/db/entities/Group.js');
   const { User } = await import('/app/dist/db/entities/User.js');
@@ -48,15 +49,28 @@ async function prepareGroups() {
       for (const group of settings.groups) {
         const existing = await tx.findOneBy(Group, { name: group.name });
         if (!existing) await tx.insert(Group, group);
-        else if (existing.id !== group.id) throw new Error('Seed group ID mismatch');
+        else if (existing.id !== group.id) throw new SeedError('Seed group ID mismatch');
+      }
+      // The upstream import inserts every listed key until the first user
+      // exists. A crash after a key insert must not leave a second valid copy.
+      const existingKeys = await tx.find(BearerKey);
+      for (const key of existingKeys) {
+        const seed = settings.bearerKeys.find(candidate => candidate.tokenHash === key.tokenHash);
+        if (!seed || key.name !== seed.name || key.owner !== seed.owner ||
+            key.kind !== seed.kind || key.accessType !== seed.accessType ||
+            key.allowedGroups?.length !== 1 || key.allowedGroups[0] !== seed.allowedGroups[0]) {
+          throw new SeedError('Unexpected or duplicate bearer key during first import');
+        }
+        settings.bearerKeys = settings.bearerKeys.filter(candidate => candidate !== seed);
       }
     });
+    fs.writeFileSync(outputPath, JSON.stringify(settings, null, 2), { mode: 0o600 });
   } finally {
     await closeDatabase();
   }
 }
 
-prepareGroups().catch(() => {
-  console.error('Could not prepare MCPHub database groups');
+prepareImport().catch(error => {
+  console.error(error instanceof SeedError ? error.message : 'Could not prepare MCPHub database import');
   process.exit(1);
 });

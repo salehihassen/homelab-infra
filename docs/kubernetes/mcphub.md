@@ -20,7 +20,10 @@ not ad hoc changes inside an old Pod. Export any such changes privately
 before merging. MCPHub 1.3.15 generates new group IDs during import but
 copies the original key scopes. The bootstrap uses the pinned image's ORM
 to insert the seed groups with their original UUIDs before that import.
-Recheck this behavior on upgrades.
+If first boot stops before admin creation, the next import skips keys
+already present with the expected hash and scope. Conflicting or duplicate
+keys stop startup. Inspect the database before retrying and never print
+token values. Recheck this behavior on upgrades.
 
 Once users exist, manage accounts, scopes and keys in MCPHub. Changing
 seed files or restarting the Deployment does not rotate stored credentials.
@@ -97,6 +100,7 @@ with the protected bootstrap inputs.
 ```bash
 set -e
 credential_dir=/opt/mcphub/credentials
+install -d -m 700 "$credential_dir"
 python3 - "$credential_dir" <<'PYTHON'
 import base64, os, secrets, sys
 from pathlib import Path
@@ -120,8 +124,9 @@ kubectl --context private-home -n mcphub create secret generic mcphub-db \
 ```
 
 After merge, Flux waits for PostgreSQL, the role and the database before
-replacing the single Pod. Expect a brief interruption. Verify both Flux
-revisions match the merge and both resources report Ready.
+replacing the single Pod. Expect a brief interruption. Verify that the `postgres` and
+`mcphub` Flux Kustomizations report Ready at the merged revision. The
+`mcphub` DatabaseRole and Database should both report `status.applied: true`.
 
 ```bash
 flux --context private-home get kustomizations
@@ -192,10 +197,28 @@ kubectl --context private-home -n flux-system get gitrepository flux-system -o j
 Only then delete `kubernetes/apps/mcphub` in a second PR. Deleting a folder
 still listed by the live source breaks every Flux fetch for private-home.
 
-For rollback, revert the MCPHub Deployment, bootstrap and network policy
-to file mode together. Keep the database, its role, authentication rules
-and both Secrets intact. File mode exposes the original seed keys again.
-Check for revoked keys before switching. Database-only changes remain in
+## Roll back to file mode
+
+Check revocations first. File mode reactivates the original seed keys.
+Replace any revoked bootstrap tokens before switching. Keep the database,
+role, authentication rules and Secrets for recovery.
+
+Revert the MCPHub Deployment, bootstrap and network policy together. In
+`kubernetes/clusters/private-home/mcphub.yaml`, also remove the `postgres`
+dependency so an unhealthy database cannot block rollback. Keep the
+`envoy-gateway` dependency. After merging, verify Flux has applied the
+rollback revision and the file-mode Pod is ready. With `prune: false`, the
+old egress policy survives removal from Git. Delete it to close DNS and
+PostgreSQL egress, leaving default-deny and Gateway ingress in place.
+
+```bash
+flux --context private-home get kustomizations
+kubectl --context private-home -n mcphub rollout status deployment/mcphub
+kubectl --context private-home -n mcphub delete networkpolicy mcphub-to-postgres --ignore-not-found
+kubectl --context private-home -n mcphub get networkpolicy
+```
+
+Database-only changes remain in
 PostgreSQL and will be invisible until database mode returns. For data loss,
 follow the [shared cluster recovery procedure](private-home-apps.md#the-clusters-postgresql)
 and restore the matching encryption key before restarting MCPHub.

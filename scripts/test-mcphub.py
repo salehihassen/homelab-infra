@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
              'read -r PGPASSWORD; export PGPASSWORD; exec psql -h postgres -U mcphub -d postgres -c "SELECT 1"'],
             input=password + "\n", text=True, capture_output=True)
         assert denied.returncode and "pg_hba.conf rejects" in denied.stderr
-        for phase in ("exercise", "replacement"):
+        for phase in ("exercise", "retry", "replacement", "revoked"):
             args = ["run", "--detach", "--name", name, "--network", name,
                     "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                     "--user", "1000:1000", "--memory", "768m", "--cpus", "1",
@@ -88,13 +88,25 @@ with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
             # the same container. Only the disposable database is reachable.
             docker("exec", name, "node", "/smoke.mjs", phase)
             docker("rm", "--force", name, stdout=subprocess.DEVNULL)
+            assert sql("SELECT count(*) FROM bearer_keys;") == "2", "Duplicate or missing seed key"
+            assert sql("SELECT count(*) FROM bearer_keys WHERE token IS NULL AND token_hash IS NOT NULL;") == "2"
             if phase == "exercise":
+                # Simulate interruption after the first key, before default admin creation.
+                reader_id = sql("SELECT id FROM bearer_keys WHERE name='toy-read';")
+                sql("DELETE FROM users; DELETE FROM bearer_keys WHERE name='toy-write';")
+            elif phase == "retry":
+                assert sql("SELECT id FROM bearer_keys WHERE name='toy-read';") == reader_id
                 key_ids = sql("SELECT id FROM bearer_keys ORDER BY name;")
                 sql("UPDATE groups SET description='persisted' WHERE name='toy-read';")
             else:
                 assert sql("SELECT description FROM groups WHERE name='toy-read';") == "persisted"
                 assert sql("SELECT id FROM bearer_keys ORDER BY name;") == key_ids
-                assert sql("SELECT count(*) FROM bearer_keys WHERE token IS NULL AND token_hash IS NOT NULL;") == "2"
+                if phase == "replacement":
+                    sql("UPDATE bearer_keys SET enabled=false WHERE name='toy-read'; "
+                        "DELETE FROM groups WHERE name='toy-write';")
+                else:
+                    assert sql("SELECT enabled FROM bearer_keys WHERE name='toy-read';") == "f"
+                    assert sql("SELECT count(*) FROM groups WHERE name='toy-write';") == "0"
         print("MCPHub transport, authorization and Pod-replacement checks passed.")
     finally:
         subprocess.run(["docker", "rm", "--force", name, db],
