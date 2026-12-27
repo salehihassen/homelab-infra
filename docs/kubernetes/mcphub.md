@@ -4,8 +4,8 @@ Use a **one-replica Deployment**, not a bare Pod or StatefulSet. A Deployment
 replaces failed Pods and can run with no PVC or application database. This pilot
 pins MCPHub 1.3.15 by its multiarchitecture image digest, runs as non-root with a
 read-only filesystem, and needs no runtime downloads or outbound connections.
-It is deliberately suspended in Flux until the operator provisions its inputs
-and reviews the private ingress against current main.
+Flux reconciles it behind the shared private Gateway. The bootstrap Secret
+must exist in the namespace before the Pod can start.
 
 ## What survives
 
@@ -90,7 +90,7 @@ kubectl --context private-home -n mcphub create secret generic mcphub-bootstrap 
   --from-file=jwt-secret="$credential_dir/jwt-secret" \
   --from-file=reader-token="$credential_dir/reader-token" \
   --from-file=writer-token="$credential_dir/writer-token"
-kubectl --context private-home apply -k kubernetes/apps/mcphub
+flux --context private-home reconcile kustomization mcphub --with-source
 kubectl --context private-home -n mcphub rollout status deployment/mcphub
 kubectl --context private-home -n mcphub port-forward --address 127.0.0.1 service/mcphub 3300:3000
 ```
@@ -106,41 +106,26 @@ same keys still work. Open MCP connections are process-local and must reconnect.
 `/readyz` tests hub readiness; `/health` also reports toy connectivity and may
 return HTTP 200 with a degraded body. A healthy Pod is not an upstream-tool test.
 
-The NetworkPolicy denies all Pod ingress and egress; the stdio toy needs neither
-DNS nor Internet access. Kubernetes-authorized loopback port-forward provides
-the initial access path. This does not test the host firewall or private ingress.
-No NodePort, LoadBalancer, host port or host-network workload is added.
+## Private HTTPS
 
-## Private HTTPS and activation
+On a tailnet client use Streamable HTTP at
+`https://mcphub.<PRIVATE_ZONE>/mcp/toy-read` or
+`https://mcphub.<PRIVATE_ZONE>/mcp/toy-write`. Supply the matching token in
+the client's secret store as a bearer token. No port-forward is required.
+The loopback procedure above is for troubleshooting.
 
-The pilot adds no Gateway route, DNS record, listener or certificate. To
-activate private HTTPS, follow [Adding a site](gateway.md#adding-a-site)
-for the shared Envoy Gateway.
+The HTTPRoute admits only those exact paths, their legacy SSE counterparts
+and `/admin/messages` for SSE follow-up POSTs. The root, management API and
+dashboard are intentionally unavailable. Adding another group requires
+reviewing its tool permissions and extending the route. Pod egress stays
+denied. Only the Envoy proxies may connect to the Pod on TCP 3000.
 
-1. Add an HTTPRoute to the app's `kustomization.yaml`. Route
-   `mcphub.${PRIVATE_ZONE}` to Service `mcphub` on port 3000 and verify that
-   the HTTPS listener accepts routes from this namespace.
-2. In `kubernetes/clusters/private-home/mcphub.yaml`, set
-   `spec.dependsOn: [{name: envoy-gateway}]` for the Gateway API CRDs and
-   `spec.postBuild.substituteFrom: [{kind: Secret, name: cluster-settings}]`
-   for `${PRIVATE_ZONE}`. Keep the actual zone outside Git.
-3. Allow ingress to TCP 3000 only from the Gateway namespace **and** proxy
-   Pod labels. Add matching egress to the MCPHub Pods in
-   `kubernetes/infrastructure/gateway/network-policy.yaml`.
-4. Preserve `Authorization` and streaming responses. Do not disable MCPHub bearer
-   authentication. Management APIs live under `/api/*`; `/mcp-admin` is disabled
-   by default. These personal keys use owner `admin`, so legacy SSE advertises
-   **`/admin/messages`** for follow-up JSON-RPC POSTs. A path-restricted route
-   must forward `/admin/messages` as well as `/sse/*`; do not block it as an
-   administrative API. Alternatively, expose only Streamable HTTP `/mcp/*`.
-   Keep actual management APIs off the harness route where practical.
-5. Create site-specific A and AAAA records pointing to each ingress node's
-   Tailscale addresses. The zone wildcard points to server-1.
-6. After provisioning the bootstrap Secret and reviewing the changes, run
-   `bash scripts/validate-kubernetes.sh` and set `suspend: false` in
-   `mcphub.yaml`. Once Flux reconciles, verify trusted TLS from a tailnet
-   client, denied non-tailnet access, both harness scopes and streaming
-   through the proxy for each enabled transport.
+Follow [Adding a site](gateway.md#adding-a-site) to restore site-specific
+A and AAAA records for both ingress nodes. The wildcard points to server-1.
+Flux waits for Envoy Gateway and substitutes `${PRIVATE_ZONE}` from
+`cluster-settings`. Verify trusted TLS, unauthenticated rejection, both
+harness scopes and SSE streaming after changes. Check that the ingress
+addresses remain reachable only through the tailnet.
 
 ## Local checks and lifecycle
 
@@ -177,8 +162,7 @@ No backup schedule or production integration is enabled by this change. There
 is no application data worth backing up; protect the external bootstrap inputs
 through the private cluster's existing Secret/datastore recovery process.
 Logs go to stdout/stderr; this pilot makes no model calls and adds no model
-telemetry exporter or paid integration. Private HTTPS, live NetworkPolicy,
-Flux activation and the cluster recovery path remain operator acceptance steps.
+telemetry exporter or paid integration. Test the cluster recovery path separately.
 
 Upstream references: [OAuth lifecycle](https://docs.mcphub.app/features/oauth),
 [bearer scopes](https://docs.mcphub.app/features/authentication#bearer-keys),
