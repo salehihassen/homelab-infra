@@ -81,6 +81,9 @@ class PriceTests(unittest.TestCase):
         self.assertRegex("m-low", patterns["m"])          # effort suffix
         self.assertRegex("new-route/m", patterns["m"])    # gateway prefix added later
         self.assertNotRegex("m-mini", patterns["m"])
+        for reported, name in {"sub/m-high": "sub/m", "x/m-high": "m-high", "m": "m", "m-mini": None}.items():
+            self.assertLessEqual(sum(bool(re.match(p, reported)) for p in patterns.values()), 1, reported)
+            self.assertEqual(sync.name_resolver(names)(reported), name)
         self.assertNotRegex("m2", patterns["m"])
 
     def test_price_change_adds_a_model_and_keeps_the_old_one(self):
@@ -183,8 +186,13 @@ class CodexTests(unittest.TestCase):
         self.set_price(2, 0)
         self.set_price(200, self.event["event_ms"] + 1)
         self.add([stream()])
-        cost = sync.freeze_cost(self.state, sync.event_key(self.event), self.event)
+        cost = sync.freeze_cost(self.state, sync.event_key(self.event), self.event, str)
         self.assertAlmostEqual(cost["details"]["input"], 300 * 2e-6)
+
+    def test_effort_suffix_is_priced(self):
+        self.set_price(2, 0)
+        self.add([stream(model="sub/m-high")])
+        self.assertEqual(sync.send_codex(self.state, FakeLangfuse([self.span]), self.now), (1, 0, set()))
 
     def test_waits_for_missing_price_and_late_trace(self):
         self.add([stream()])
@@ -195,6 +203,11 @@ class CodexTests(unittest.TestCase):
         late = FakeLangfuse()
         self.assertEqual(sync.send_codex(self.state, late, self.now + sync.PARENT_WAIT_MS)[0], 1)
         self.assertNotIn("parentSpanId", late.sent[0])  # still counted in its session
+        # A resend keeps its place even if the trace has arrived since.
+        self.state.execute("update codex_calls set sent_ms=null")
+        again = FakeLangfuse([self.span])
+        sync.send_codex(self.state, again, self.now + sync.PARENT_WAIT_MS)
+        self.assertEqual(again.sent[0], late.sent[0])
 
 
 if __name__ == "__main__":

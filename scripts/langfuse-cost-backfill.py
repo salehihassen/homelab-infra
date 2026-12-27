@@ -12,8 +12,8 @@ Langfuse prices a call only when it is ingested, so older calls need this:
 
 Calls the sync already priced are left alone, so running this twice is safe and
 a price that arrives late can be applied by running it again. Without --apply it
-only reports. --apply first saves the original rows under STATE_DB's directory.
-Stop langfuse-cost-sync.timer while it runs.
+only reports. --apply first saves the original rows to --originals; they contain
+prompts and replies. Stop langfuse-cost-sync.timer while it runs.
 """
 
 import argparse
@@ -23,7 +23,6 @@ import importlib.util
 import json
 import os
 import pathlib
-import re
 import sqlite3
 import subprocess
 import sys
@@ -82,6 +81,7 @@ def corrected_usage(row, one_hour_writes):
 
     if row["service_name"] == "claude-code" and "attributes.input_tokens" in meta:
         read, write = number("cache_read_tokens"), number("cache_creation_tokens")
+        usage = {k: v for k, v in usage.items() if not k.startswith("input")}
         usage["input"], usage["input_cached_tokens"] = number("input_tokens"), read
         ttl = meta.get("attributes.cache_ttl")
         hour = {"1h": write, "5m": 0}.get(ttl)
@@ -112,16 +112,17 @@ def latest_prices(state):
 
 
 def plan_rows(rows, prices, one_hour_writes):
-    patterns = {n: re.compile(p) for n, p in sync.match_patterns(set(prices)).items()}
+    resolve = sync.name_resolver(prices)
     plan, unpriced = [], collections.Counter()
     for row in rows:
-        name = next((n for n, p in patterns.items() if p.match(row["model"])), None)
+        name = resolve(row["model"])
         if name is None:
             unpriced[row["model"]] += 1
             continue
         spec, effective_ms = prices[name]
         usage = corrected_usage(row, one_hour_writes)
-        fast = row["metadata"].get("attributes.speed") == "fast"
+        meta = row["metadata"]
+        fast = meta.get("attributes.speed") == "fast" or meta.get("service_tier") in ("priority", "fast")
         cost = sync.cost_details(usage, spec, fast)
         plan.append({"trace_id": row["trace_id"], "span_id": row["span_id"],
                      "model_id": sync.model_id_for(name, effective_ms),
@@ -175,9 +176,9 @@ def cpamp_events(db, sessions, before_ms):
                         "and timestamp_ms+coalesce(latency_ms,0)<? order by timestamp_ms", (before_ms,)):
         if r["session_id"] not in sessions:
             continue
+        parts = sync.ec.token_parts(dict(r))
         event = make_event(sessions[r["session_id"]], r["requested_model"], r["timestamp_ms"] + (r["latency_ms"] or 0),
-                           r["normalized_total_input_tokens"] or 0, r["normalized_cache_read_tokens"] or 0,
-                           r["normalized_cache_creation_tokens"] or 0, r["output_tokens"] or 0,
+                           parts["input"], parts["cache_read"], parts["cache_write"], parts["output"],
                            r["reasoning_tokens"] or 0)
         if event and sum(event["usage"].values()):
             yield event
@@ -199,12 +200,13 @@ def rollout_events(path, span):
                 model = payload.get("model") or model
             elif payload.get("type") == "token_count" and payload.get("info") and model:
                 info = payload["info"]
-                if info["total_token_usage"] == seen:
+                total, last = info.get("total_token_usage"), info.get("last_token_usage") or {}
+                if total == seen:
                     continue  # rate-limit updates repeat the previous counts
-                seen, last = info["total_token_usage"], info["last_token_usage"]
-                event = make_event(span, model, sync.parse_ms(record["timestamp"]), last["input_tokens"],
-                                   last.get("cached_input_tokens", 0), last.get("cache_write_input_tokens", 0),
-                                   last["output_tokens"], last.get("reasoning_output_tokens", 0))
+                seen = total
+                event = make_event(span, model, sync.parse_ms(record["timestamp"]), last.get("input_tokens"),
+                                   last.get("cached_input_tokens"), last.get("cache_write_input_tokens"),
+                                   last.get("output_tokens"), last.get("reasoning_output_tokens"))
                 if event:
                     yield event
 
@@ -231,22 +233,57 @@ def plan_codex(state, db, spans, codex_home, before_ms):
         if parent:
             covered.add(parent["span"])
         add(event)
+    # A CPAMP call that matched no span must not be added again from a session file.
+    known.update(call_identity(event) for event in events)
     for path in sorted(pathlib.Path(codex_home).glob("*sessions/**/rollout-*.jsonl")):
         session = path.stem[-36:]
         missing = [s for s in by_session.get(session, []) if s["span"] not in covered]
         for event in rollout_events(path, sessions[session]) if missing else ():
-            parent = sync.pick_parent(event["event_ms"], missing)
+            parent = sync.pick_parent(event["event_ms"], [s for s in missing if s["span"] not in covered])
             if parent and event["event_ms"] < before_ms:
                 covered.add(parent["span"])
                 add(event)
     return events, sum(s["span"] not in covered and s["end_ms"] < before_ms for s in spans)
 
 
+def price_codex(state, events, prices, is_fast):
+    """Pair events with a cost at the newest price, and return the unpriced ones.
+
+    Includes calls the live sync gave up waiting for and sent without a cost.
+    """
+    resolve, priced, unpriced = sync.name_resolver(prices), [], collections.Counter()
+    unsent = [json.loads(e) for (e,) in state.execute(
+        "select event from codex_calls where cost is null and sent_ms is not null")]
+    for event in events + unsent:
+        name = resolve(event["model"])
+        if name is None:
+            unpriced[event["model"]] += 1
+            continue
+        spec, effective_ms = prices[name]
+        priced.append((event, {"details": sync.cost_details(event["usage"], spec, is_fast(event)),
+                               "effective_ms": effective_ms}))
+    return priced, unpriced
+
+
+def queue_codex(state, priced):
+    """Store frozen costs and mark the calls for sending."""
+    for event, cost in priced:
+        key = sync.event_key(event)
+        state.execute("insert or ignore into codex_calls (key, event_ms, event) values (?,?,?)",
+                      (key, event["event_ms"], json.dumps(event)))
+        state.execute("update codex_calls set cost=?, sent_ms=null where key=? and cost is null",
+                      (json.dumps(cost), key))
+    state.commit()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--apply", action="store_true", help="write the changes (default: report only)")
+    parser.add_argument("--originals", type=pathlib.Path, help="directory for the original rows (with --apply)")
     parser.add_argument("--codex-home", default=os.path.expanduser("~/.codex"))
     args = parser.parse_args()
+    if args.apply and not args.originals:
+        parser.error("--apply needs --originals")
 
     os.umask(0o077)
     state_path = pathlib.Path(os.environ["STATE_DB"])
@@ -256,28 +293,28 @@ def main():
         state = sqlite3.connect(state_path)
         prices = latest_prices(state)
         plan, unpriced = plan_rows(read_rows(ROWS), prices, one_hour_lookup(db))
-        before_ms = int(sync.get_meta(state, "codex_first"))
+        first = sync.get_meta(state, "codex_first") if prices else None
+        if first is None:
+            raise RuntimeError("run langfuse-cost-sync.py first; it records the prices")
+        before_ms, is_fast = int(first), sync.fast_lookup(db)
         events, uncovered = plan_codex(state, db, read_rows(SPANS), args.codex_home, before_ms)
-        for event in events:
-            if event["model"] not in prices:
-                unpriced[event["model"]] += 1
-        codex_usd = sum(sync.cost_details(e["usage"], prices[e["model"]][0])["total"]
-                        for e in events if e["model"] in prices)
+        priced, codex_unpriced = price_codex(state, events, prices, is_fast)
+        unpriced.update(codex_unpriced)
+        codex_usd = sum(cost["details"]["total"] for _, cost in priced)
         print(json.dumps({"rows": len(plan), "rows_usd": round(sum(p["cost"]["total"] for p in plan), 2),
-                          "codex_calls": len(events), "codex_usd": round(codex_usd, 2),
+                          "codex_calls": len(priced), "codex_usd": round(codex_usd, 2),
                           "codex_calls_without_a_source": uncovered,
                           "unpriced": dict(unpriced)}, indent=1))
         if not args.apply:
             return
         if plan:
-            backup = state_path.parent / f"backfill-originals-{int(time.time())}.native"
+            args.originals.mkdir(parents=True, exist_ok=True)
+            backup = args.originals / f"backfill-originals-{int(time.time())}.native"
             apply_rows(plan, backup)
             print("original rows saved to", backup)
-        state.executemany("insert or ignore into codex_calls (key, event_ms, event) values (?,?,?)",
-                          [(sync.event_key(e), e["event_ms"], json.dumps(e)) for e in events])
-        state.commit()
+        queue_codex(state, priced)
         langfuse = sync.Langfuse.from_env()
-        sent, waiting, _ = sync.send_codex(state, langfuse, int(time.time() * 1000), sync.fast_lookup(db))
+        sent, waiting, _ = sync.send_codex(state, langfuse, int(time.time() * 1000), is_fast)
         print(json.dumps({"codex_sent": sent, "codex_waiting": waiting}))
 
 

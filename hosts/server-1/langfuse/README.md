@@ -69,8 +69,9 @@ Limits:
 
 `scripts/langfuse-cost-backfill.py` repairs calls recorded without a cost, at the
 newest prices. It uses the same environment, reports by default and writes with
-`--apply`. It inserts newer row versions into ClickHouse (there is no API for
-this) and first saves the originals beside the state database. Stop the timer
+`--apply --originals DIR`. It inserts newer row versions into ClickHouse (there is
+no API for this) and first saves the originals to `DIR`. They hold prompts and
+replies, so keep `DIR` private and outside the backed-up paths. Stop the timer
 while it runs. After a Langfuse upgrade, check that `events_full` is still the
 source table of `events_core_mv` before using it.
 

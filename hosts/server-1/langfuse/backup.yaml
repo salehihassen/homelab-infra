@@ -7,6 +7,7 @@ paths:
   - /opt/langfuse/redis.env
   - /opt/langfuse/minio.env
   - /opt/langfuse/cost-sync.env
+  - /opt/langfuse/cost-sync
 exclude:
   /opt/clickhouse/data: trace store excluded by policy; archive-to-trace replay is not implemented or verified
   /opt/minio/data: raw ingestion events excluded by policy; archive-to-trace replay is not implemented or verified

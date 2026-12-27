@@ -52,11 +52,12 @@ class CodexTests(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         self.db.execute("""create table usage_events (session_id, requested_model, timestamp_ms, latency_ms, failed,
             normalized_total_input_tokens, normalized_cache_read_tokens, normalized_cache_creation_tokens,
-            output_tokens, reasoning_tokens)""")
+            output_tokens, reasoning_tokens, input_tokens, cache_read_tokens, cache_creation_tokens,
+            cached_tokens, cache_tokens)""")
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def request(self, start, total_in=100):
-        self.db.execute("insert into usage_events values (?,?,?,?,0,?,?,0,?,0)",
+        self.db.execute("insert into usage_events values (?,?,?,?,0,?,?,0,?,0,0,0,0,0,0)",
                         (SPAN["session"], "m", start, 1000, total_in, 40, 5))
 
     def rollout(self, *records):
@@ -78,6 +79,29 @@ class CodexTests(unittest.TestCase):
         events, uncovered = self.plan(SPAN, {**SPAN, "span": "b", "start_ms": 7000, "end_ms": 8000})
         self.assertEqual([(e["event_ms"], e["usage"]["input"]) for e in events], [(3000, 60), (8000, 200)])
         self.assertEqual(uncovered, 0)
+
+    def test_unmatched_cpamp_call_is_not_added_again_from_a_file(self):
+        self.request(9000)  # ends after the span, so it has no parent
+        self.rollout((4, 100))
+        self.db.execute("update usage_events set normalized_cache_read_tokens=0, output_tokens=1")
+        self.assertEqual(len(self.plan(SPAN)[0]), 1)
+
+    def test_incomplete_session_records_are_skipped(self):
+        self.rollout((4, None))
+        self.assertEqual(self.plan(SPAN)[0], [])
+
+    def test_late_price_repairs_a_call_sent_without_cost(self):
+        self.request(2000)
+        events, _ = self.plan(SPAN)
+        self.assertEqual(backfill.price_codex(self.state, events, {}, lambda e: False), ([], {"m": 1}))
+        self.state.execute("insert into codex_calls values (?,?,?,null,1)",
+                           (sync.event_key(events[0]), 1, json.dumps(events[0])))
+        rate = {"input": 1, "output": 1, "cache_read": 1, "cache_write": 1, "cache_write_1h": 1}
+        priced, _ = backfill.price_codex(self.state, [], {"m": ({"base": rate, "tiers": []}, 5)}, lambda e: False)
+        backfill.queue_codex(self.state, priced)
+        cost, sent = self.state.execute("select cost, sent_ms from codex_calls").fetchone()
+        self.assertAlmostEqual(json.loads(cost)["details"]["total"], 105e-6)
+        self.assertIsNone(sent)
 
     def test_skips_calls_already_recorded_or_left_to_the_live_sync(self):
         self.request(2000)

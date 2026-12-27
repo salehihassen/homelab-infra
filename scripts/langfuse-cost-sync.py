@@ -122,14 +122,34 @@ def match_patterns(names):
     Names also match with a reasoning-effort suffix, and unprefixed names match
     behind an unknown gateway prefix, so a new route is priced on first use.
     """
+    bodies = {n: ("" if "/" in n else r"(?:[A-Za-z0-9_.-]+/)?") + re.escape(n) + EFFORT for n in names}
     patterns = {}
-    for name in names:
-        body = ("" if "/" in name else r"(?:[A-Za-z0-9_.-]+/)?") + re.escape(name) + EFFORT
+    for name, body in bodies.items():
         regex = re.compile(f"^{body}$")
-        others = sorted(n for n in names if n != name and regex.match(n))
-        guard = f"(?!(?:{'|'.join(map(re.escape, others))})$)" if others else ""
+        # Exclude more specific names together with their own suffixes and prefixes.
+        others = {n for n in names if n != name and regex.match(n)}
+        # `route/m-high` could be `route/m` or `m-high`; the explicit route wins.
+        stem = re.sub(EFFORT + "$", "", name)
+        if "/" not in name and stem != name:
+            others |= {n for n in names if n.partition("/")[2] == stem}
+        guard = f"(?!(?:{'|'.join(bodies[n] for n in sorted(others))})$)" if others else ""
         patterns[name] = f"^{guard}{body}$"
     return patterns
+
+
+def name_resolver(names):
+    """Find the priced name for a reported model, by the same rules as Langfuse."""
+    names, patterns, cache = set(names), [], {}
+
+    def resolve(model):
+        if model in names:
+            return model
+        if model not in cache:
+            if not patterns:
+                patterns.extend((n, re.compile(p)) for n, p in match_patterns(names).items())
+            cache[model] = next((n for n, p in patterns if p.match(model)), None)
+        return cache[model]
+    return resolve
 
 
 def usage_prices(rate):
@@ -243,7 +263,7 @@ def codex_event(stream):
                 "usage": {"input": total_in - read - write, "input_cached_tokens": read,
                           "input_cache_creation": write, "output": output - reasoning,
                           "output_reasoning_tokens": reasoning}}
-    except (KeyError, ValueError):
+    except (KeyError, TypeError, ValueError):
         return None
 
 
@@ -317,9 +337,9 @@ def collect_codex(state, loki, start_ms, end_ms):
     return added
 
 
-def freeze_cost(state, key, event, is_fast=lambda event: False):
+def freeze_cost(state, key, event, resolve, is_fast=lambda event: False):
     """Price a call once. Later runs and resends reuse the stored amount."""
-    spec, effective_ms = spec_at(state, event["model"], event["event_ms"])
+    spec, effective_ms = spec_at(state, resolve(event["model"]), event["event_ms"])
     if spec is None:
         return None
     cost = {"details": cost_details(event["usage"], spec, is_fast(event)), "effective_ms": effective_ms}
@@ -331,24 +351,31 @@ def freeze_cost(state, key, event, is_fast=lambda event: False):
 def send_codex(state, langfuse, now_ms, is_fast=lambda event: False):
     pending = [(k, json.loads(e), json.loads(c) if c else None) for k, e, c in state.execute(
         "select key, event, cost from codex_calls where sent_ms is null order by event_ms")]
+    resolve = name_resolver(n for (n,) in state.execute("select distinct name from price_versions"))
     spans_by_session, sent, waiting, unpriced = {}, 0, 0, set()
     for key, event, cost in pending:
         age = now_ms - event["event_ms"]
-        cost = cost or freeze_cost(state, key, event, is_fast)
+        cost = cost or freeze_cost(state, key, event, resolve, is_fast)
         if cost is None:
             unpriced.add(event["model"])
             if age < PRICE_WAIT_MS:
                 waiting += 1
                 continue
         session = event["session"]
-        if session not in spans_by_session:
+        if "parent" not in event and session not in spans_by_session:
             events = [e["event_ms"] for _, e, _ in pending if e["session"] == session]
             spans_by_session[session] = langfuse.sampling_spans(
                 session, min(events) - 60 * MINUTE, max(events) + MINUTE)
-        parent = pick_parent(event["event_ms"], spans_by_session[session])
-        if parent is None and age < PARENT_WAIT_MS:
-            waiting += 1
-            continue
+        if "parent" not in event:
+            parent = pick_parent(event["event_ms"], spans_by_session[session])
+            if parent is None and age < PARENT_WAIT_MS:
+                waiting += 1
+                continue
+            # Fix the call's place before sending, so a resend replaces it.
+            event["parent"] = parent
+            state.execute("update codex_calls set event=? where key=?", (json.dumps(event), key))
+            state.commit()
+        parent = event["parent"]
         langfuse.send_span(call_span(key, event, cost, parent), event["service"])
         state.execute("update codex_calls set sent_ms=? where key=?", (now_ms, key))
         state.commit()
@@ -486,18 +513,18 @@ def load_book(db):
 
 def fast_lookup(db):
     """Codex logs omit the service tier, so take it from CPAMP's matching request."""
-    # CPAMP has no session index. Skip the scan unless priority requests exist.
-    if not db.execute("select 1 from usage_events where service_tier in ('priority','fast') limit 1").fetchone():
-        return lambda event: False
+    # Read once: CPAMP has no session index.
+    requests = {}
+    for session, output, total_in, start_ms, latency_ms in db.execute(
+            "select session_id, output_tokens, normalized_total_input_tokens, timestamp_ms, latency_ms "
+            "from usage_events where failed=0 and service_tier in ('priority','fast')"):
+        requests.setdefault((session, output, total_in), []).append(start_ms + (latency_ms or 0))
 
     def is_fast(event):
         usage = event["usage"]
-        row = db.execute(
-            "select service_tier from usage_events where session_id=? and output_tokens=? "
-            "and normalized_total_input_tokens=? order by abs(timestamp_ms-?) limit 1",
-            (event["session"], usage["output"] + usage["output_reasoning_tokens"],
-             sum(v for k, v in usage.items() if k.startswith("input")), event["event_ms"])).fetchone()
-        return bool(row) and row[0] in ("priority", "fast")
+        ends = requests.get((event["session"], usage["output"] + usage["output_reasoning_tokens"],
+                             sum(v for k, v in usage.items() if k.startswith("input"))), ())
+        return any(abs(end - event["event_ms"]) < MINUTE for end in ends)
     return is_fast
 
 
@@ -536,7 +563,9 @@ def main():
         if args.since_hours:
             first = min(first, now_ms - int(args.since_hours * 60 * MINUTE))
             cursor = first
+        # Save both before collecting, so a failed run is retried from here.
         set_meta(state, "codex_first", str(first))
+        set_meta(state, "codex_cursor", str(cursor))
         end_ms = now_ms - SETTLE_MS
         collect_codex(state, Loki(os.environ["LOKI_URL"]), max(first, cursor - OVERLAP_MS), end_ms)
         sent, waiting, unpriced = send_codex(state, langfuse, now_ms, fast_lookup(db))
