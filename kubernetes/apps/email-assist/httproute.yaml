@@ -1,0 +1,29 @@
+# email-assist.${PRIVATE_ZONE} through the cluster's Gateway
+# (kubernetes/infrastructure/gateway). PRIVATE_ZONE comes from the
+# cluster-settings Secret. The app has its own login.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: email-assist
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "email-assist.${PRIVATE_ZONE}"
+  rules:
+    - backendRefs:
+        - name: email-assist
+          port: 8000
+      filters:
+        # Identity headers that Tailscale Serve sets; nothing in front of
+        # the app vouches for them.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - Tailscale-User-Login
+              - Tailscale-User-Name
+              - Tailscale-User-Profile-Pic
+              - Tailscale-App-Capabilities
+              - Tailscale-Headers-Info

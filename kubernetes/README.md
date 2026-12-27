@@ -36,6 +36,10 @@ how Flux Operator, Flux and Mission Control fit together.
   Quotes, moved from server-1's Compose; Quotes uses the cluster's PostgreSQL
   (`databases/private-home-postgres`, two instances, backed up to B2).
   Setup: [private-home-apps.md](../docs/kubernetes/private-home-apps.md).
+- `apps/email-assist`: private-home's Email Assist, moved from server-1's Compose,
+  with database `email_assist` in the cluster's PostgreSQL; it still reaches
+  server-1's AI policy proxy and Proton Bridge over the tailnet.
+  Setup: [email-assist.md](../docs/kubernetes/email-assist.md).
 - `infrastructure/flux-operator`: rendered, pinned Flux Operator 0.62.1 chart
   with its read-only Mission Control UI and private-access policy.
 - `infrastructure/cert-manager`, `cert-manager-porkbun`, `envoy-gateway` and

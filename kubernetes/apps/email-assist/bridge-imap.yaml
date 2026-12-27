@@ -1,0 +1,27 @@
+# HAProxy for the bridge-imap sidecar (deployment.yaml). COMPOSE_HOST_ADDRESS,
+# server-1's tailnet IPv4 address, comes from the cluster-settings Secret.
+# The gateway admits only the tailnet addresses it lists, so it must list the
+# cluster nodes' (docs/kubernetes/email-assist.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bridge-imap
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0
+        maxconn 16
+
+    defaults
+        mode tcp
+        log global
+        timeout connect 5s
+        timeout client 10m
+        timeout server 10m
+
+    frontend imap
+        bind unix@/mail/imap.sock mode 600
+        default_backend bridge
+
+    backend bridge
+        server bridge ${COMPOSE_HOST_ADDRESS}:2143

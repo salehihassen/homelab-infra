@@ -80,6 +80,37 @@ spec:
   prune: false
   wait: true
 ---
+# Email Assist, moved from server-1's Compose stack, with its own database in
+# the cluster's PostgreSQL (docs/kubernetes/email-assist.md). Suspended until
+# its data has been moved: started against an empty database, the app would
+# index every mailbox and spend AI calls on mail that is already scored.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: email-assist
+  namespace: flux-system
+spec:
+  suspend: true
+  dependsOn:
+    - name: envoy-gateway
+    - name: postgres
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/email-assist
+  sourceRef: {kind: GitRepository, name: flux-system}
+  images:
+    - name: email-assist
+      newName: ${CONTAINER_REGISTRY}/email-assist
+  # PRIVATE_ZONE for the HTTPRoute and the app's origin; COMPOSE_HOST_ADDRESS
+  # and POLICY_PROXY_DOMAIN for the server-1 services it still uses.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true
+---
 # Calibre-Web Automated over the NAS's Calibre library, pinned to the NAS
 # node (docs/kubernetes/calibre-web.md).
 apiVersion: kustomize.toolkit.fluxcd.io/v1

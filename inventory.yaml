@@ -42,6 +42,11 @@ kubernetes:
         urls: [mcphub.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: database mcphub in the cluster's PostgreSQL; Secrets mcphub/mcphub-bootstrap, mcphub/mcphub-db and postgres/mcphub-db-password
+      email-assist:
+        urls: [email-assist.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: database email_assist in the cluster's PostgreSQL; Secrets email-assist/email-assist-secrets and email-assist-accounts; server-1's AI policy proxy and Bridge IMAP gateway over the tailnet (docs/kubernetes/email-assist.md)
+        status: Flux Kustomization suspended until the data has moved from server-1
       calibre-web:
         urls: [books.PRIVATE_ZONE]
         exposure: [tailnet]

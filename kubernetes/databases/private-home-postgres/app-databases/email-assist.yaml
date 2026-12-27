@@ -1,0 +1,33 @@
+# The password comes from Secret email-assist-db-password in this namespace
+# (type kubernetes.io/basic-auth, username email_assist), with the same
+# password as db-password in email-assist/email-assist-secrets. See
+# docs/kubernetes/email-assist.md.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: email-assist
+spec:
+  cluster: {name: postgres}
+  name: email_assist
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  replication: false
+  bypassrls: false
+  inherit: false
+  inRoles: []
+  # The app opens a connection per request and per mailbox sync.
+  connectionLimit: 10
+  passwordSecret: {name: email-assist-db-password}
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: email-assist
+spec:
+  cluster: {name: postgres}
+  name: email_assist
+  owner: email_assist
+  databaseReclaimPolicy: retain

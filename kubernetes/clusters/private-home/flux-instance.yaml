@@ -77,6 +77,7 @@ spec:
               - kubernetes/infrastructure/gateway
               - kubernetes/apps/countdown
               - kubernetes/apps/quotes
+              - kubernetes/apps/email-assist
               - kubernetes/apps/calibre-web
               - kubernetes/apps/mcphub
               - kubernetes/apps/grafana
