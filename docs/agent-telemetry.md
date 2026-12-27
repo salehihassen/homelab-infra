@@ -72,7 +72,7 @@ What each agent sends:
 | Agent | Langfuse traces | Loki events | Prometheus |
 | --- | --- | --- | --- |
 | Claude Code | prompt per interaction; model calls with tokens; tool calls with input and output (assistant text is in Loki only) | everything, including assistant responses and cost per request | cost, tokens, sessions, active time, lines changed |
-| Codex | turns, model calls, tool calls by name; no content (Codex keeps content out of spans) | everything: prompts, tool arguments and output, responses | API requests, durations, tool calls |
+| Codex | turns, model calls, tool calls by name; tokens and cost added from its Loki events; no content (Codex keeps content out of spans) | everything: prompts, tool arguments and output, responses | API requests, durations, tool calls |
 | pi (`pi-otel`) | full GenAI trees: messages, tool arguments and results, tokens | lifecycle events | GenAI token and duration histograms, cost |
 | agy | turn and invocation intervals, tool completions, optional prompt/reply, tool content, and per-invocation token usage | session starts and turn stops | None |
 | Scripts | whatever they emit; use `gen_ai.*` or `langfuse.*` attributes for rich views | log records | any OTLP metric |
@@ -80,8 +80,11 @@ What each agent sends:
 Prometheus series from agents are per process, and Claude Code's are also per
 session, so they go stale minutes after an agent exits. Use range functions
 (`max_over_time`, `sum_over_time`), or the Loki events the dashboard uses.
-Langfuse cannot price models it does not know (for example names prefixed by
-the AI gateway); the Agents cost panels instead sum Claude Code's own
+Langfuse costs use CPAMP's price book for every harness; see
+[the langfuse stack](../hosts/server-1/langfuse/README.md#costs). Alloy also
+normalizes token counts: Claude Code, pi and agy report uncached input only,
+while Langfuse expects input to include cached tokens. Separately,
+the Grafana Agents cost panels sum Claude Code's own
 `cost_usd` values from Loki `api_request` events within the selected time and
 host range. They do not price tokens, resolve proxy aliases, or include other
 harnesses. The model field only groups the cost-by-model chart.

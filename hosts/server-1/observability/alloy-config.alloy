@@ -246,6 +246,30 @@ otelcol.processor.transform "langfuse" {
 			`set(attributes["gen_ai.usage.output_tokens"], attributes["output_tokens"]) where attributes["span.type"] == "llm_request" and attributes["output_tokens"] != nil`,
 			`set(attributes["gen_ai.usage.cache_read_input_tokens"], attributes["cache_read_tokens"]) where attributes["span.type"] == "llm_request" and attributes["cache_read_tokens"] != nil`,
 			`set(attributes["gen_ai.usage.cache_creation_input_tokens"], attributes["cache_creation_tokens"]) where attributes["span.type"] == "llm_request" and attributes["cache_creation_tokens"] != nil`,
+			// Langfuse expects input_tokens to include cached input and subtracts the
+			// cache counts. Claude Code reports uncached input only, so add them
+			// back; otherwise uncached input is stored as 0.
+			`set(cache["read"], 0) where attributes["span.type"] == "llm_request"`,
+			`set(cache["write"], 0) where attributes["span.type"] == "llm_request"`,
+			`set(cache["read"], Int(attributes["cache_read_tokens"])) where attributes["span.type"] == "llm_request" and attributes["cache_read_tokens"] != nil`,
+			`set(cache["write"], Int(attributes["cache_creation_tokens"])) where attributes["span.type"] == "llm_request" and attributes["cache_creation_tokens"] != nil`,
+			`set(attributes["gen_ai.usage.input_tokens"], Int(attributes["input_tokens"]) + cache["read"] + cache["write"]) where attributes["span.type"] == "llm_request" and attributes["input_tokens"] != nil`,
+			// 1-hour cache writes have their own price, so give them their own usage
+			// type. Langfuse doesn't subtract that type from input_tokens.
+			`set(attributes["gen_ai.usage.input_tokens"], Int(attributes["input_tokens"]) + cache["read"]) where attributes["span.type"] == "llm_request" and attributes["cache_ttl"] == "1h" and attributes["input_tokens"] != nil`,
+			`set(attributes["gen_ai.usage.input_cache_creation_1h"], cache["write"]) where attributes["span.type"] == "llm_request" and attributes["cache_ttl"] == "1h"`,
+			`delete_matching_keys(attributes, "^gen_ai[.]usage[.]cache_(creation|write)([.]|_)input_tokens$") where attributes["span.type"] == "llm_request" and attributes["cache_ttl"] == "1h"`,
+			// Fast mode has its own prices; the cost sync's model tiers match on this.
+			`set(attributes["langfuse.observation.metadata.service_tier"], "priority") where attributes["span.type"] == "llm_request" and attributes["speed"] == "fast"`,
+			// pi and agy also report uncached input only. Keep the original count so a
+			// second pass gives the same result.
+			`set(attributes["usage.uncached_input_tokens"], Int(attributes["gen_ai.usage.input_tokens"])) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil and attributes["usage.uncached_input_tokens"] == nil`,
+			`set(cache["read"], 0) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil`,
+			`set(cache["write"], 0) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil`,
+			`set(cache["read"], Int(attributes["gen_ai.usage.cache_read_input_tokens"])) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil and attributes["gen_ai.usage.cache_read_input_tokens"] != nil`,
+			`set(cache["read"], Int(attributes["gen_ai.usage.cache_read.input_tokens"])) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil and attributes["gen_ai.usage.cache_read.input_tokens"] != nil`,
+			`set(cache["write"], Int(attributes["gen_ai.usage.cache_creation.input_tokens"])) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil and attributes["gen_ai.usage.cache_creation.input_tokens"] != nil`,
+			`set(attributes["gen_ai.usage.input_tokens"], attributes["usage.uncached_input_tokens"] + cache["read"] + cache["write"]) where (resource.attributes["service.name"] == "pi" or resource.attributes["service.name"] == "agy") and attributes["gen_ai.usage.input_tokens"] != nil`,
 			// Tool spans: name them after the tool; input is the most specific
 			// argument present (later statements win).
 			`set(name, Concat(["tool ", attributes["tool_name"]], "")) where attributes["span.type"] == "tool" and attributes["tool_name"] != nil`,

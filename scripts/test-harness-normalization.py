@@ -132,7 +132,36 @@ otelcol.exporter.otlphttp "capture" {{
             "langfuse.observation.usage_details": '{"input":140,"input_cached":60,"output":40,"total":240}',
             "langfuse.observation.output": "test reply",
         }, {"deployment.environment.name": "acceptance"}, None, ["application:condenseit"]),
+        # Token counts: cached input is added back, 1-hour writes are split out.
+        ("claude-code", {"span.type": "llm_request", "input_tokens": 2, "output_tokens": 50,
+                         "cache_read_tokens": 1000, "cache_creation_tokens": 300, "cache_ttl": "1h",
+                         "gen_ai.usage.input_tokens": 2, "gen_ai.usage.cache_read.input_tokens": 1000,
+                         "gen_ai.usage.cache_write.input_tokens": 300}, {}, "claude-code", ["harness:claude-code"]),
+        ("claude-code", {"span.type": "llm_request", "input_tokens": 7, "output_tokens": 50,
+                         "cache_read_tokens": 1000, "cache_creation_tokens": 300}, {},
+         "claude-code", ["harness:claude-code"]),
+        ("claude-code", {"span.type": "llm_request", "input_tokens": 9, "output_tokens": 50, "speed": "fast"}, {},
+         "claude-code", ["harness:claude-code"]),
+        ("pi", {"gen_ai.usage.input_tokens": 14, "gen_ai.usage.output_tokens": 5,
+                "gen_ai.usage.cache_read.input_tokens": 70, "gen_ai.usage.cache_creation.input_tokens": 3}, {},
+         "pi", ["harness:pi"]),
+        ("agy", {"harness": "agy", "gen_ai.usage.input_tokens": 14, "gen_ai.usage.output_tokens": 5,
+                 "gen_ai.usage.cache_read_input_tokens": 70}, {}, "agy", ["harness:agy"]),
     ]
+    first_usage = len(cases) - 5
+    usage = "gen_ai.usage."
+    # Expected results after the transform; None means the attribute is removed.
+    changed = {
+        first_usage: {usage + "input_tokens": 1002, usage + "input_cache_creation_1h": 300,
+                      usage + "cache_read_input_tokens": 1000, usage + "cache_creation_input_tokens": None,
+                      usage + "cache_write.input_tokens": None},
+        first_usage + 1: {usage + "input_tokens": 1307, usage + "cache_creation_input_tokens": 300,
+                          usage + "input_cache_creation_1h": None},
+        first_usage + 2: {usage + "input_tokens": 9, usage + "input_cache_creation_1h": None,
+                          "langfuse.observation.metadata.service_tier": "priority"},
+        first_usage + 3: {usage + "input_tokens": 87, "usage.uncached_input_tokens": 14},
+        first_usage + 4: {usage + "input_tokens": 84, "usage.uncached_input_tokens": 14},
+    }
     expected, resources = {}, []
     now = time.time_ns()
     for host in ("test-host-a", "test-host-b"):
@@ -199,8 +228,11 @@ otelcol.exporter.otlphttp "capture" {{
                             marker = actual["test.case"]
                             resource, original, harness, tags, trace_id, span_id, parent = expected[marker]
                             assert actual_resource == resource, marker
+                            usage_changes = changed.get(int(marker.split("-")[-2]), {})
+                            for key, value in usage_changes.items():
+                                assert actual.get(key) == value, (marker, key, actual.get(key))
                             for key, value in original.items():
-                                if key != TAGS:
+                                if key != TAGS and key not in usage_changes:
                                     assert actual[key] == value, (marker, key)
                             assert actual.get(HARNESS) == harness, (marker, actual)
                             assert actual.get(TAGS) == tags, (marker, actual)

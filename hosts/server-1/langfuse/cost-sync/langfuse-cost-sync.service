@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync CPAMP prices and Codex token usage to Langfuse
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/langfuse/cost-sync.env
+ExecStart=/usr/bin/python3 ${LANGFUSE_COST_SYNC}
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=300
