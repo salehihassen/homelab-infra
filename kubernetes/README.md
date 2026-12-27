@@ -93,7 +93,7 @@ Worker probes check process identity only; Redis queue state is outside the exis
 
 ## MCPHub pilot
 
-The opt-in private-home [MCPHub pilot](../docs/kubernetes/mcphub.md) uses a
+The private-home [MCPHub pilot](../docs/kubernetes/mcphub.md) uses a
 Deployment without an application PVC or database, with a disposable stdio MCP
-and separate read-only/read-write harness keys. Its Flux reconciliation stays
-suspended pending bootstrap inputs and private-ingress review.
+and separate read-only/read-write harness keys. Flux reconciles the pilot
+behind the private Gateway. Only scoped MCP and SSE paths are routed.
