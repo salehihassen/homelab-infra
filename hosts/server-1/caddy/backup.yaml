@@ -2,6 +2,8 @@
 paths:
   - /opt/caddy/compose.env
   - /opt/caddy/secrets
+  # Route-only stack: its other files are not backed up (see hermes/README.md).
+  - /opt/hermes/routing.env
 exclude:
   /opt/caddy/data: certificates and ACME account; reissued automatically on restore
   /opt/caddy/config: Caddy's autosaved runtime config; regenerated at start

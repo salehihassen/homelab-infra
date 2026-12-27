@@ -9,4 +9,5 @@ as an independent Compose project in `/opt/hermes`, whose README covers operatio
 - **Backend:** loopback port 8921. Caddy proxies WebSockets for the voice relay and
   accepts uploads up to 32 MB.
 - **Uses:** the `ai-gateway` stack's policy proxy, with its own client key.
-- **Backup:** not declared here; `/opt/hermes` has no nightly backup.
+- **Backup:** only `routing.env`, through the `caddy` stack, so a restore keeps the
+  route. The rest of `/opt/hermes` has no nightly backup.
