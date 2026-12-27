@@ -16,10 +16,8 @@ Secret, mounted at `/run/secrets`.
 
 It runs one replica, replaced with `Recreate`, because it indexes mail on a
 schedule in-process: two copies would index and score everything twice.
-It runs on server-4 or server-5 (`homelab.example/local-storage`), never
-server-1: there the Bridge gateway's address is local, so the Pod's
-connections would reach it from the Pod's own address, which the gateway
-refuses. If its node fails, Kubernetes starts it on the other one.
+It can run on any untainted node; if its node fails, Kubernetes starts it on
+another.
 
 Two of its dependencies stay on server-1 for now, reached over the tailnet:
 
@@ -29,10 +27,12 @@ Two of its dependencies stay on server-1 for now, reached over the tailnet:
 | Proton Bridge (`protonmail-bridge` stack) | The app reads IMAP from the Unix socket `/mail/imap.sock`. A `bridge-imap` HAProxy sidecar listens on it and forwards each connection to the Bridge's IMAP gateway on server-1 (port 2143). The app's STARTTLS runs end to end through it, checked against the Bridge's certificate. |
 
 Zoho is IMAPS on the internet (`imappro.zoho.com:993`). The egress policy
-allows only these, the database and DNS. On the tailnet, the Pod's traffic
-comes from its node's tailnet address, so **the Bridge's IMAP gateway must
-list server-4's and server-5's tailnet addresses**. Until it does, the Proton
-mailbox shows "Cannot reach Proton Mail Bridge" and Zoho still works.
+allows only these, the database and DNS. On server-4 and server-5 the Pod's
+traffic comes from the node's tailnet address; on server-1 the gateway's
+address is local, so it comes from the Pod's own address. **The Bridge's IMAP
+gateway must list server-4's and server-5's tailnet addresses and the Pod
+network (`10.42.0.0/16`)**. Until it does, the Proton mailbox shows "Cannot
+reach Proton Mail Bridge" and Zoho still works.
 
 If server-1 is down, the app still serves what it has indexed, but can't
 refresh Proton mail or score new mail.
@@ -94,8 +94,8 @@ The cluster role gets a new password; server-1's stays as it is.
    )
    ```
 
-2. Add server-4's and server-5's tailnet addresses (IPv4 and IPv6) to the
-   Bridge IMAP gateway's allowlist on server-1. Render it with the
+2. Add server-4's and server-5's tailnet addresses (IPv4 and IPv6) and
+   `10.42.0.0/16` to the Bridge IMAP gateway's allowlist on server-1. Render it with the
    protonmail-bridge-docker repository's `scripts/render-imap-gateway.py`, or
    edit `/opt/protonmail-bridge/mail-gateway/haproxy.cfg`'s `allowed_client`
    line, then `docker restart protonmail-bridge-imap-gateway` (the Bridge

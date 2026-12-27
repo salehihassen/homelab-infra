@@ -28,12 +28,6 @@ spec:
       enableServiceLinks: false
       nodeSelector:
         homelab.example/cluster: private-home
-        # server-4 or server-5, never server-1. On server-1 the Bridge
-        # gateway's address is local, so the Pod's connections would reach
-        # it from the Pod's own address instead of the node's tailnet
-        # address, and the gateway would refuse them. It also keeps the app
-        # up while server-1 is down.
-        homelab.example/local-storage: "true"
       securityContext:
         # The image's user; the Secret's files are readable through fsGroup.
         runAsNonRoot: true
