@@ -9,3 +9,4 @@ resources:
   - network-policy.yaml
   # One file per app: its DatabaseRole and Database.
   - app-databases/quotes.yaml
+  - app-databases/mcphub.yaml

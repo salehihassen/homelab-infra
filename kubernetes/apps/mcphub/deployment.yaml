@@ -1,5 +1,4 @@
-# Disposable file-mode pilot: each process starts from the reviewed seed.
-# No application PVC, database, runtime package download or external MCP.
+# A single process seeds the database on first boot. Only scratch data is local.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,6 +14,7 @@ spec:
   template:
     metadata:
       labels:
+        homelab.example/postgres-client: "true"
         app.kubernetes.io/name: mcphub
     spec:
       automountServiceAccountToken: false
@@ -43,7 +43,14 @@ spec:
             - {name: MCPHUB_HOST, value: 0.0.0.0}
             - {name: MCPHUB_SETTING_PATH, value: /app/data/mcp_settings.json}
             - {name: HOME, value: /tmp}
-            - {name: USE_DB, value: "false"}
+            - {name: USE_DB, value: "true"}
+            - {name: DB_POOL_SIZE, value: "4"}
+            - name: DB_URL
+              valueFrom:
+                secretKeyRef: {name: mcphub-db, key: url}
+            - name: MCPHUB_CREDENTIAL_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: {name: mcphub-db, key: encryption-key}
             - {name: DISABLE_WEB, value: "true"}
             - {name: DISABLE_UPDATE_CHECK, value: "true"}
             - name: ADMIN_PASSWORD

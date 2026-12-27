@@ -1,38 +1,33 @@
-# Disposable MCPHub pilot on private-home
+# MCPHub on private-home
 
-Use a **one-replica Deployment**, not a bare Pod or StatefulSet. A Deployment
-replaces failed Pods and can run with no PVC or application database. This pilot
-pins MCPHub 1.3.15 by its multiarchitecture image digest, runs as non-root with a
-read-only filesystem, and needs no runtime downloads or outbound connections.
-Flux reconciles it behind the shared private Gateway. The bootstrap Secret
-must exist in the namespace before the Pod can start.
+One non-root Deployment runs MCPHub 1.3.15 behind the private Gateway.
+Its dedicated database and login live in the [shared PostgreSQL 18
+cluster](private-home-apps.md#the-clusters-postgresql). CloudNativePG installs
+`vector` and `uuid-ossp` in this database. The app needs no superuser rights
+or PVC. The pool uses four connections against a role limit of eight.
 
 ## What survives
 
-The ConfigMap is the desired configuration; an external Kubernetes Secret holds
-the administrator password, JWT signing secret and two harness keys. Every
-container start rebuilds writable file-mode settings in a memory-backed
-`emptyDir`. Only hashes of the harness keys enter that file. ConfigMap changes
-change its generated name and roll the Deployment. After changing the Secret,
-restart the Deployment to reload credentials; this is not a hot-rotation setup.
+PostgreSQL holds MCPHub's configuration, accounts, bearer key hashes and
+database-backed OAuth records. B2 holds the cluster's WAL and nightly base
+backups. An object bucket cannot run MCPHub's database transactions. Keep
+the bootstrap inputs and encryption key backed up separately. A database
+restore alone cannot recover credentials encrypted with a lost key.
 
-This is **disposable application state**, not a promise of no state anywhere:
-Kubernetes still retains the ConfigMap and Secret. Dashboard/API edits,
-new accounts or keys, OAuth grants/registrations, sessions and tool state are
-discarded on Pod replacement. On a container restart within the same Pod, the
-settings file is reseeded and the toy process resets, but other files that an
-administrator created under `/app/data` remain until Pod replacement.
-The built-in dashboard and downstream OAuth server are disabled. Management APIs
-still require the separate administrator login. Do not use them for durable edits.
+The ConfigMap and bootstrap Secret seed **an empty database only**. This
+cutover imports the reviewed toy configuration and existing harness keys,
+not ad hoc changes inside an old Pod. Export any such changes privately
+before merging. MCPHub 1.3.15 generates new group IDs during import but
+copies the original key scopes. The bootstrap uses the pinned image's ORM
+to insert the seed groups with their original UUIDs before that import.
+Recheck this behavior on upgrades.
 
-For real OAuth connections that should survive replacement, keep the Deployment
-but move state to external PostgreSQL using MCPHub's supported database mode
-and a durable credential-encryption key. That removes the need for an **MCPHub**
-PVC/StatefulSet, but does not remove the database, backup or recovery requirement.
-The upstream database setup includes pgvector; do not silently reuse the current
-cluster database without checking its extension/image support. OAuth token refresh
-works while the necessary grants exist; it cannot recover discarded grants.
-Do not add a database, personal OAuth, external servers or replicas to this pilot.
+Once users exist, manage accounts, scopes and keys in MCPHub. Changing
+seed files or restarting the Deployment does not rotate stored credentials.
+Keep the JWT and credential encryption keys stable across restarts and
+restores. The toy message, active connections and memory-backed scratch
+files remain disposable. The dashboard and downstream OAuth server are
+disabled. No external integrations or Internet egress are enabled.
 
 ## Toy MCP and harness permissions
 
@@ -60,8 +55,9 @@ launched: admin-owned stdio is trusted code running as the hub's OS user.
 
 ## Provision and rehearse
 
-These commands are operator steps, not evidence of a live deployment. Select
-the private cluster explicitly and confirm its node labels before applying:
+Before merging, provision the database inputs below. On an existing pilot,
+keep `mcphub-bootstrap` and skip its generation. For a fresh install, start
+with the namespace and bootstrap inputs:
 
 ```bash
 kubectl --context private-home get nodes -L homelab.example/cluster
@@ -73,7 +69,7 @@ Keep the original keys securely so the harness configuration can be restored.
 Never put values in command arguments, console output or a tracked Secret YAML.
 
 ```bash
-credential_dir=/secure/operator/mcphub
+credential_dir=/opt/mcphub/credentials
 install -d -m 700 "$credential_dir"
 python3 - "$credential_dir" <<'PY'
 from pathlib import Path
@@ -90,7 +86,46 @@ kubectl --context private-home -n mcphub create secret generic mcphub-bootstrap 
   --from-file=jwt-secret="$credential_dir/jwt-secret" \
   --from-file=reader-token="$credential_dir/reader-token" \
   --from-file=writer-token="$credential_dir/writer-token"
-flux --context private-home reconcile kustomization mcphub --with-source
+```
+
+### Database inputs before first reconciliation
+
+Use the same password for the operator and app. Run only for new credentials.
+For recovery, restore the original files instead. Keep these files outside Git
+with the protected bootstrap inputs.
+
+```bash
+set -e
+credential_dir=/opt/mcphub/credentials
+python3 - "$credential_dir" <<'PYTHON'
+import base64, os, secrets, sys
+from pathlib import Path
+os.umask(0o077)
+password = secrets.token_hex(32)
+for name, value in {
+    'db-password': password,
+    'db-url': f'postgresql://mcphub:{password}@postgres-rw.postgres.svc.cluster.local:5432/mcphub',
+    'encryption-key': base64.b64encode(secrets.token_bytes(32)).decode(),
+}.items():
+    with (Path(sys.argv[1]) / name).open('x') as output:
+        output.write(value)
+PYTHON
+kubectl --context private-home -n postgres create secret generic mcphub-db-password \
+  --type=kubernetes.io/basic-auth --from-literal=username=mcphub \
+  --from-file=password="$credential_dir/db-password"
+kubectl --context private-home -n postgres label secret mcphub-db-password cnpg.io/reload=true
+kubectl --context private-home -n mcphub create secret generic mcphub-db \
+  --from-file=url="$credential_dir/db-url" \
+  --from-file=encryption-key="$credential_dir/encryption-key"
+```
+
+After merge, Flux waits for PostgreSQL, the role and the database before
+replacing the single Pod. Expect a brief interruption. Verify both Flux
+revisions match the merge and both resources report Ready.
+
+```bash
+flux --context private-home get kustomizations
+kubectl --context private-home -n postgres get databaserole,databases
 kubectl --context private-home -n mcphub rollout status deployment/mcphub
 kubectl --context private-home -n mcphub port-forward --address 127.0.0.1 service/mcphub 3300:3000
 ```
@@ -117,8 +152,7 @@ The loopback procedure above is for troubleshooting.
 The HTTPRoute admits only those exact paths, their legacy SSE counterparts
 and `/admin/messages` for SSE follow-up POSTs. The root, management API and
 dashboard are intentionally unavailable. Adding another group requires
-reviewing its tool permissions and extending the route. Pod egress stays
-denied. Only the Envoy proxies may connect to the Pod on TCP 3000.
+reviewing its tool permissions and extending the route. Pod egress permits only cluster DNS and PostgreSQL. Only the Envoy proxies may connect to the Pod on TCP 3000.
 
 Follow [Adding a site](gateway.md#adding-a-site) to restore site-specific
 A and AAAA records for both ingress nodes. The wildcard points to server-1.
@@ -135,11 +169,11 @@ python3 scripts/test-mcphub.py
 ```
 
 The image test uses disposable keys, a non-root read-only container, memory-only
-runtime mounts and `--network none`. It tests legacy HTTP, modern HTTP and legacy
+runtime mounts and an internal Docker network with the pinned PostgreSQL image. It tests legacy HTTP, modern HTTP and legacy
 SSE against the actual pinned hub and toy; hidden-tool calls, alternate-route
-bypasses and management API access; and replacement with stable keys and reset
+bypasses and management API access; and replacement with stable key IDs, persisted group edits and reset
 toy state. It removes only its own containers and temporary files. Docker must
-already have the pinned image (or may pull it); Python requires PyYAML.
+have or pull both images. Python requires PyYAML.
 
 Pause Flux before manual maintenance. Suspending alone does not stop a running
 Deployment. To stop the pilot, suspend its Flux Kustomization and scale only
@@ -158,11 +192,13 @@ kubectl --context private-home -n flux-system get gitrepository flux-system -o j
 Only then delete `kubernetes/apps/mcphub` in a second PR. Deleting a folder
 still listed by the live source breaks every Flux fetch for private-home.
 
-No backup schedule or production integration is enabled by this change. There
-is no application data worth backing up; protect the external bootstrap inputs
-through the private cluster's existing Secret/datastore recovery process.
-Logs go to stdout/stderr; this pilot makes no model calls and adds no model
-telemetry exporter or paid integration. Test the cluster recovery path separately.
+For rollback, revert the MCPHub Deployment, bootstrap and network policy
+to file mode together. Keep the database, its role, authentication rules
+and both Secrets intact. File mode exposes the original seed keys again.
+Check for revoked keys before switching. Database-only changes remain in
+PostgreSQL and will be invisible until database mode returns. For data loss,
+follow the [shared cluster recovery procedure](private-home-apps.md#the-clusters-postgresql)
+and restore the matching encryption key before restarting MCPHub.
 
 Upstream references: [OAuth lifecycle](https://docs.mcphub.app/features/oauth),
 [bearer scopes](https://docs.mcphub.app/features/authentication#bearer-keys),

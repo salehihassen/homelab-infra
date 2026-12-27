@@ -38,6 +38,10 @@ kubernetes:
         urls: [quote.PRIVATE_ZONE, quotes.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: database quotes in the cluster's PostgreSQL; password in Secrets quotes/quotes-db and postgres/quotes-db-password
+      mcphub:
+        urls: [mcphub.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: database mcphub in the cluster's PostgreSQL; Secrets mcphub/mcphub-bootstrap, mcphub/mcphub-db and postgres/mcphub-db-password
       calibre-web:
         urls: [books.PRIVATE_ZONE]
         exposure: [tailnet]
