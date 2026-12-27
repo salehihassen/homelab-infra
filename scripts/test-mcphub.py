@@ -90,6 +90,14 @@ with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
             docker("rm", "--force", name, stdout=subprocess.DEVNULL)
             assert sql("SELECT count(*) FROM bearer_keys;") == "2", "Duplicate or missing seed key"
             assert sql("SELECT count(*) FROM bearer_keys WHERE token IS NULL AND token_hash IS NOT NULL;") == "2"
+            # Require real activity rows so a broken logger cannot pass this check.
+            assert int(sql("SELECT count(*) FROM activities WHERE input IS NOT NULL AND output IS NOT NULL;")) > 0
+            stored = sql("""WITH marker AS (
+                                SELECT '{"_omitted":true,"_reason":"activityLog.storeToolPayload is disabled"}'::jsonb AS value
+                            )
+                            SELECT count(*) FROM activities, marker
+                            WHERE input::jsonb <> marker.value OR output::jsonb <> marker.value;""")
+            assert stored == "0", "Tool payloads were persisted"
             if phase == "exercise":
                 # Simulate interruption after the first key, before default admin creation.
                 reader_id = sql("SELECT id FROM bearer_keys WHERE name='toy-read';")

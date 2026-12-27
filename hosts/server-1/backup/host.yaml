@@ -11,6 +11,8 @@ paths:
   - /opt/mongodb_atlas/mongodb.env
   # Speakable's config and client key; the app runs on K3s.
   - /opt/speakable
+  # MCPHub bootstrap, database credentials and encryption key for K3s recovery.
+  - /opt/mcphub/credentials
   # Backup tooling, its settings and credentials.
   - /usr/local/sbin/infra-backup
   - /usr/local/sbin/infra-backup-maintenance

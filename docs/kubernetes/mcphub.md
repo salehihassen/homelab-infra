@@ -10,9 +10,13 @@ or PVC. The pool uses four connections against a role limit of eight.
 
 PostgreSQL holds MCPHub's configuration, accounts, bearer key hashes and
 database-backed OAuth records. B2 holds the cluster's WAL and nightly base
-backups. An object bucket cannot run MCPHub's database transactions. Keep
-the bootstrap inputs and encryption key backed up separately. A database
-restore alone cannot recover credentials encrypted with a lost key.
+backups. The [server-1 backup declaration](../../hosts/server-1/backup/host.yaml)
+includes `/opt/mcphub/credentials` in its separate Restic snapshots. Use
+this directory on server-1 for both provisioning steps. After the first
+backup and each rotation, verify a restore to a protected scratch directory
+against the original files without printing their contents. Keep the Restic
+recovery credentials off-host. Restore the matching encryption key before
+starting MCPHub against a recovered database.
 
 The ConfigMap and bootstrap Secret seed **an empty database only**. This
 cutover imports the reviewed toy configuration and existing harness keys,
@@ -31,6 +35,23 @@ Keep the JWT and credential encryption keys stable across restarts and
 restores. The toy message, active connections and memory-backed scratch
 files remain disposable. The dashboard and downstream OAuth server are
 disabled. No external integrations or Internet egress are enabled.
+
+## Activity log and cleanup
+
+The initial import sets `activityLog.storeToolPayload` to `false`. MCPHub
+records omission markers instead of tool arguments and results. A later
+seed edit cannot change this setting in an existing database. Check the
+stored setting before adding integrations. Treat activity metadata (tool,
+user, key name, source IP, timing, status and possible error text) as
+sensitive. It also enters WAL and database backups.
+
+MCPHub 1.3.15 does not expire these rows automatically. Monitor free space
+on the shared PostgreSQL volumes and review activity growth before adding
+traffic. To remove records older than a chosen retention window, use the
+loopback port-forward below with an administrator session authorized for
+`diagnostics.manage`. For example, `DELETE /api/activities/cleanup?daysOld=30`
+removes activity older than 30 days. Check the returned deletion count.
+Keep this endpoint off the Gateway. Cleanup does not erase existing backups.
 
 ## Toy MCP and harness permissions
 
