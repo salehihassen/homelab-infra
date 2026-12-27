@@ -28,6 +28,12 @@ spec:
       enableServiceLinks: false
       nodeSelector:
         homelab.example/cluster: private-home
+        # server-4 or server-5, never server-1. On server-1 the Bridge
+        # gateway's address is local, so the Pod's connections would reach
+        # it from the Pod's own address instead of the node's tailnet
+        # address, and the gateway would refuse them. It also keeps the app
+        # up while server-1 is down.
+        homelab.example/local-storage: "true"
       securityContext:
         # The image's user; the Secret's files are readable through fsGroup.
         runAsNonRoot: true
@@ -59,16 +65,20 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 250m, memory: 64Mi}
-          # The app starts once the socket exists.
+          # HAProxy is listening on the socket: a socket file alone may be
+          # left over from a previous run in the same Pod. The kernel lists
+          # the listener under the temporary name HAProxy bound before
+          # renaming it, so this matches the prefix. The app starts once it
+          # passes.
           startupProbe:
-            exec: {command: [test, -S, /mail/imap.sock]}
+            exec: {command: &listening [sh, -c, "test -S /mail/imap.sock && grep -qE ' 00010000 0001 01 [0-9]+ /mail/imap[.]sock' /proc/net/unix"]}
             periodSeconds: 1
             failureThreshold: 30
           readinessProbe:
-            exec: {command: [test, -S, /mail/imap.sock]}
+            exec: {command: *listening}
             periodSeconds: 30
           livenessProbe:
-            exec: {command: [test, -S, /mail/imap.sock]}
+            exec: {command: *listening}
             periodSeconds: 30
       containers:
         - name: email-assist

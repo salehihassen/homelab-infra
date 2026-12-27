@@ -16,7 +16,10 @@ Secret, mounted at `/run/secrets`.
 
 It runs one replica, replaced with `Recreate`, because it indexes mail on a
 schedule in-process: two copies would index and score everything twice.
-If its node fails, Kubernetes starts it on another one.
+It runs on server-4 or server-5 (`homelab.example/local-storage`), never
+server-1: there the Bridge gateway's address is local, so the Pod's
+connections would reach it from the Pod's own address, which the gateway
+refuses. If its node fails, Kubernetes starts it on the other one.
 
 Two of its dependencies stay on server-1 for now, reached over the tailnet:
 
@@ -41,9 +44,9 @@ All real values are kept out of Git:
 | What | Where |
 |---|---|
 | `COMPOSE_HOST_ADDRESS` (server-1's tailnet IPv4 address) and `POLICY_PROXY_DOMAIN` (server-1's `ai-gateway/routing.env`) | Secret `flux-system/cluster-settings` |
-| `ai-key`, `bridge-cert.pem`, `db-password`, `web-password-hash`, `proton-imap-password`, `zoho-imap-password` | Secret `email-assist/email-assist-secrets`, copied from server-1's `/opt/email-assist/secrets` and `/opt/email-assist/state` |
+| `ai-key`, `bridge-cert.pem`, `web-password-hash`, `proton-imap-password`, `zoho-imap-password` (copied from server-1's `/opt/email-assist/secrets` and `/opt/email-assist/state`) and `db-password` | Secret `email-assist/email-assist-secrets` |
 | `web-username`, `proton-username`, `zoho-username` | Secret `email-assist/email-assist-accounts`, from server-1's `email-assist/.env` |
-| Role `email_assist`'s password (the same as `db-password`) | Secret `postgres/email-assist-db-password` (basic-auth) |
+| Role `email_assist`'s password, generated for the cluster (the same as `db-password` above) | Secret `postgres/email-assist-db-password` (basic-auth) |
 
 Passwords entered in the app's Providers page are kept in an `emptyDir` and
 last only until the Pod is replaced. Change them in
@@ -55,27 +58,40 @@ Flux's `email-assist` Kustomization starts **suspended**: started against an
 empty database, the app would index every mailbox again and spend AI calls on
 mail that is already scored. The role and database are created with the rest
 of `postgres`, so its password Secret has to exist before Flux applies them.
+The cluster role gets a new password; server-1's stays as it is.
 
 1. Before merging, create the settings and Secrets. On the workstation, with
-   `ssh server-1` and the cluster context; nothing is printed:
+   `ssh server-1` and the cluster context; nothing is printed, and the copies
+   are removed when the subshell exits:
 
    ```bash
+   (
+   set -euo pipefail
    K="kubectl --context private-home"
    $K -n flux-system patch secret cluster-settings --type merge -p \
      '{"stringData":{"COMPOSE_HOST_ADDRESS":"<server-1 tailnet IPv4>","POLICY_PROXY_DOMAIN":"<policy proxy domain>"}}'
-   d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
-   ssh server-1 'tar -C /opt/email-assist -cf - secrets/ai-key secrets/bridge-cert.pem secrets/db-password secrets/web-password-hash state/proton-imap-password state/zoho-imap-password' | tar -C "$d" -xf -
+   umask 077; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+   ssh server-1 'set -e; cd /opt/email-assist; tar -cf - secrets/ai-key secrets/bridge-cert.pem secrets/web-password-hash state/proton-imap-password state/zoho-imap-password' \
+     | tar -C "$d" -xf -
+   for f in secrets/ai-key secrets/bridge-cert.pem secrets/web-password-hash state/proton-imap-password state/zoho-imap-password; do
+     test -s "$d/$f"
+   done
+   # The cluster role's password: 64 hex characters, no trailing newline.
+   openssl rand -hex 32 | tr -d '\n' > "$d/db-password"
+   ssh server-1 'cat /opt/email-assist/compose.env' > "$d/compose.env"
+   for key in web:WEB proton:IMAP zoho:BUSINESS_IMAP; do
+     sed -n "s/^EMAIL_ASSIST_${key#*:}_USERNAME=//p" "$d/compose.env" | tr -d '\r\n' > "$d/${key%%:*}-username"
+     test -s "$d/${key%%:*}-username"
+   done
    $K create namespace email-assist
    $K -n email-assist create secret generic email-assist-secrets \
-     $(for f in "$d"/secrets/* "$d"/state/*; do printf -- '--from-file=%s ' "$f"; done)
-   ssh server-1 'grep -E "^EMAIL_ASSIST_(WEB|IMAP|BUSINESS_IMAP)_USERNAME=" /opt/email-assist/compose.env' > "$d/accounts"
+     $(for f in "$d"/secrets/* "$d"/state/* "$d/db-password"; do printf -- '--from-file=%s ' "$f"; done)
    $K -n email-assist create secret generic email-assist-accounts \
-     --from-literal=web-username="$(sed -n 's/^EMAIL_ASSIST_WEB_USERNAME=//p' "$d/accounts")" \
-     --from-literal=proton-username="$(sed -n 's/^EMAIL_ASSIST_IMAP_USERNAME=//p' "$d/accounts")" \
-     --from-literal=zoho-username="$(sed -n 's/^EMAIL_ASSIST_BUSINESS_IMAP_USERNAME=//p' "$d/accounts")"
+     --from-file="$d/web-username" --from-file="$d/proton-username" --from-file="$d/zoho-username"
    $K -n postgres create secret generic email-assist-db-password \
-     --type=kubernetes.io/basic-auth --from-literal=username=email_assist --from-file=password="$d/secrets/db-password"
+     --type=kubernetes.io/basic-auth --from-literal=username=email_assist --from-file=password="$d/db-password"
    $K -n postgres label secret email-assist-db-password cnpg.io/reload=true
+   )
    ```
 
 2. Add server-4's and server-5's tailnet addresses (IPv4 and IPv6) to the
@@ -85,23 +101,23 @@ of `postgres`, so its password Secret has to exist before Flux applies them.
    line, then `docker restart protonmail-bridge-imap-gateway` (the Bridge
    itself keeps running).
 
-3. Merge. Flux creates role and database `email_assist`, but no app.
+3. Merge. Flux creates role and database `email_assist`, but no app. Before
+   stopping anything, check that both exist:
+   `$K -n postgres get databaserole email-assist -o jsonpath='{.status.applied}'`
+   and the same for `database email-assist` should print `true`.
 
-4. Move the data, with the Compose copy stopped so no write is lost. On
-   server-1, from `hosts/server-1`:
-
-   ```bash
-   docker compose stop email-assist email-assist-imap-socket
-   docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges --exclude-extension=vector email_assist' > email_assist.dump
-   ```
-
-   Then, with the dump on the workstation, restore it as role
-   `email_assist`:
+4. Move the data, with the Compose copy stopped so no write is lost. It
+   streams from server-1's PostgreSQL into the cluster's primary in one
+   transaction, so nothing is written to disk and a failed restore leaves
+   the database empty, ready to retry. On the workstation:
 
    ```bash
+   K="kubectl --context private-home"
+   ssh server-1 'cd <repo checkout>/hosts/server-1 && docker compose stop email-assist email-assist-imap-socket'
    primary=$($K -n postgres get pod -l cnpg.io/cluster=postgres,cnpg.io/instanceRole=primary -o name)
-   $K -n postgres exec -i "$primary" -c postgres -- \
-     pg_restore -U postgres -d email_assist --role=email_assist --no-owner --exit-on-error < email_assist.dump
+   ssh server-1 'docker exec postgres sh -c '\''pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges --exclude-extension=vector email_assist'\' \
+     | $K -n postgres exec -i "$primary" -c postgres -- \
+         pg_restore -U postgres -d email_assist --role=email_assist --no-owner --single-transaction --exit-on-error
    ```
 
    `email_assist` has the `vector` extension but no column uses it, so it is
@@ -109,8 +125,11 @@ of `postgres`, so its password Secret has to exist before Flux applies them.
    `web_login_limit` on both sides, and check that every table is owned by
    `email_assist`.
 
-5. Start the app: `flux --context private-home resume kustomization email-assist`.
-   Test it through each ingress node before changing DNS:
+5. Start the app with a follow-up change that removes `suspend: true` from
+   `email-assist` in `kubernetes/clusters/private-home/apps.yaml`.
+   `flux resume` alone doesn't last: the next reconciliation of that file
+   suspends it again. Once Flux has applied it, test through each ingress
+   node before changing DNS:
 
    ```bash
    curl --resolve email-assist.<zone>:443:<node-tailscale-ip> https://email-assist.<zone>/health
@@ -126,7 +145,8 @@ PostgreSQL as the pre-move copy, until a separate change removes them.
 ## Rolling back
 
 Until that change, the Compose copy can take over again: suspend Flux's
-`email-assist` Kustomization and scale the Deployment to 0, point DNS back at
-server-1, and `docker compose start email-assist-imap-socket email-assist`.
+`email-assist` Kustomization (once `suspend` is gone from Git, this lasts)
+and scale the Deployment to 0, point DNS back at server-1, and
+`docker compose start email-assist-imap-socket email-assist`.
 Mail scored in the cluster after the move is then missing from server-1's
 copy until the app rescans it.
