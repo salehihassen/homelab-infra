@@ -49,6 +49,7 @@ spec:
           envFrom:
             - secretRef: {name: loki-object-storage}
           env:
+            - {name: GOMEMLIMIT, value: 1152MiB}
             - name: POD_IP
               valueFrom:
                 fieldRef: {fieldPath: status.podIP}

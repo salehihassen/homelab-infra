@@ -111,8 +111,12 @@ kubectl --context private-home -n loki port-forward --address 127.0.0.1 pod/loki
    limit protects controller-initiated changes while the disruption budget
    governs evictions.
 4. Flush the synthetic entries and confirm another clean instance can query
-   them from B2. Verify the compactor is elected and expiry works. Check that
-   its persistent working directory has room for retention jobs.
+   them from B2. Verify one compactor is elected. In an isolated rehearsal
+   with shortened retention, move compactor leadership after index cleanup
+   and before chunk deletion. Verify the successor consumes pending markers
+   from B2 under `deletion-markers/` and expired chunks are deleted.
+   Measure memory while replaying WAL and running concurrent queries, plus
+   the endpoint drain and shutdown times during a rolling restart.
 5. Before sending real data, rehearse an object-store network interruption
    and recovery. Measure ingestion and validate available WAL space, warning
    signals, retries, and the queue limits on each source. Do not deliberately
@@ -142,11 +146,15 @@ retain the WAL and defer any action that would discard it.
 For rehearsal rollback suspend its Kustomization and scale only the Loki
 StatefulSet to zero. Keep the PVCs, archived history and B2 objects. If a
 node is permanently lost, fence it before force-deleting its stuck Pod.
-Preserve the old retained PV for recovery. After confirming the other
-replicas and bucket hold the required data, replace the failed ordinal's
-PVC and provision a new local PV on its replacement node. Use the same
-placement label only after removing it from the retired node. Verify the
-new claim binds to the replacement storage before accepting traffic. To
+For a disk replacement on the same node, preserve the bound claim and
+restore its local mount before allowing the Pod back. For a node replacement,
+confirm the other replicas and bucket hold the required data, then replace
+the failed ordinal's PVC and provide a new local PV on its replacement node.
+The old Retain PV becomes Released and keeps the old claim UID. Preserve it
+for recovery. Reusing it requires a separate verification of the underlying
+volume and explicit removal or replacement of its old claim reference.
+Never assign the same placement label to two nodes. Verify the new claim
+binds to the replacement storage before accepting traffic. To
 retire the manifests, remove the Flux Kustomization and its sparse checkout
 entry first, wait for the live source to apply that list, then remove the
 application folder in a later PR. Pruning is disabled, so live resources need

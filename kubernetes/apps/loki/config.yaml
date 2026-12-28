@@ -1,6 +1,8 @@
 # Access is restricted by the NetworkPolicies. The writer ingress will get
 # separate authentication before any production client uses this cluster.
 auth_enabled: false
+# Mark the endpoint unready before stopping its workers.
+shutdown_delay: 15s
 
 server:
   http_listen_port: 3100
@@ -50,6 +52,20 @@ storage_config:
     access_key_id: ${LOKI_S3_ACCESS_KEY_ID}
     secret_access_key: ${LOKI_S3_SECRET_ACCESS_KEY}
 
+# The other query caches inherit this per-cache limit.
+chunk_store_config:
+  chunk_cache_config:
+    embedded_cache:
+      enabled: true
+      max_size_mb: 64
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 16
+
 limits_config:
   retention_period: 336h
   reject_old_samples: true
@@ -70,6 +86,8 @@ compactor:
   working_directory: /var/lib/loki/compactor
   retention_enabled: true
   delete_request_store: s3
+  # The next elected compactor must see any pending deletions.
+  deletion_marker_object_store_prefix: deletion-markers/
   compactor_ring:
     kvstore:
       store: memberlist

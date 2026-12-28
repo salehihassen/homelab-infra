@@ -5,6 +5,8 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: loki-local
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 provisioner: kubernetes.io/no-provisioner
 volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Retain
@@ -13,6 +15,8 @@ apiVersion: v1
 kind: PersistentVolume
 metadata:
   name: loki-data-1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   capacity: {storage: 12Gi}
   accessModes: [ReadWriteOnce]
@@ -30,6 +34,8 @@ apiVersion: v1
 kind: PersistentVolume
 metadata:
   name: loki-data-2
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   capacity: {storage: 12Gi}
   accessModes: [ReadWriteOnce]
@@ -47,6 +53,8 @@ apiVersion: v1
 kind: PersistentVolume
 metadata:
   name: loki-data-3
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   capacity: {storage: 12Gi}
   accessModes: [ReadWriteOnce]
