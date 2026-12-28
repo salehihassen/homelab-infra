@@ -11,5 +11,5 @@ spec:
   sourceRef: {kind: GitRepository, name: flux-system}
   prune: false
   wait: true
-  # Provision storage and credentials before a rehearsal with synthetic data.
-  suspend: true
+  # Temporary two-node rehearsal. Production ingress is a separate change.
+  suspend: false

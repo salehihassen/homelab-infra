@@ -4,7 +4,8 @@ metadata:
   name: loki
 spec:
   serviceName: loki-ring
-  replicas: 3
+  # Restore three replicas after the third control-plane node returns.
+  replicas: 2
   # All three must start without waiting for the first replica's readiness.
   podManagementPolicy: Parallel
   updateStrategy:
