@@ -120,6 +120,7 @@ PY
       --env ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory \
       --env "CADDY_BIND_ADDRESSES=100.64.0.10 [fd7a:115c:a1e0::10]" \
       --env "LOKI_WRITER_PASSWORD_HASH=$ci_password_hash" \
+      --env "OBSERVABILITY_READ_PASSWORD_HASH=$ci_password_hash" \
       "${ci_routing_overrides[@]}" \
       --mount "type=bind,src=$host_dir/caddy/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
       --mount "type=bind,src=$host_dir/caddy/render-sites.sh,dst=/etc/caddy/render-sites.sh,readonly" \

@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: grafana-dashboards
+    files:
+      - provisioning/dashboards/agents.yaml
+      - provisioning/dashboards/agents.json
+      - provisioning/dashboards/telemetry-health.json

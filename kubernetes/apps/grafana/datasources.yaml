@@ -1,0 +1,28 @@
+apiVersion: 1
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: https://observability-read.${PRIVATE_ZONE}/loki
+    isDefault: true
+    editable: false
+    basicAuth: true
+    basicAuthUser: grafana-reader
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+    secureJsonData:
+      httpHeaderValue1: fake
+      basicAuthPassword: $BRIDGE_PASSWORD
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: https://observability-read.${PRIVATE_ZONE}/prometheus
+    editable: false
+    basicAuth: true
+    basicAuthUser: grafana-reader
+    jsonData:
+      httpMethod: GET
+    secureJsonData:
+      basicAuthPassword: $BRIDGE_PASSWORD
