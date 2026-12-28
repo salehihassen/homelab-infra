@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: grafana
+components:
+  - ../../../hosts/server-1/observability/grafana
+resources:
+  - namespace.yaml
+  - disruption-budget.yaml
+  - workload.yaml
+  - network-policy.yaml
+  - httproute.yaml
+configMapGenerator:
+  - name: grafana-datasources
+    files:
+      - datasources.yaml

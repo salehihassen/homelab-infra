@@ -60,7 +60,7 @@ class AgentDashboardTests(unittest.TestCase):
 
     def test_self_monitoring_and_rules_are_internal(self):
         stack = yaml.safe_load((REPO / "hosts/server-1/observability/compose.yaml").read_text())
-        self.assertNotIn("ports", stack["services"]["prometheus"])
+        self.assertEqual(stack["services"]["prometheus"]["ports"], ["127.0.0.1:19090:9090"])
         mounts = stack["services"]["alloy"]["volumes"]
         disk_mounts = [mount for mount in mounts if ":/telemetry-disks/" in mount]
         self.assertEqual(len(disk_mounts), 6)

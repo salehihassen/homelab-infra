@@ -144,7 +144,7 @@ def check_career_ops_navigation(site):
             "Career Ops navigation exception must exclude API, fetch, iframe and POST requests")
 
 
-def check(config, loki_host, cpa_host, host_domain, otel_host, cpa_upstream=None, policy_upstream=None):
+def check(config, loki_host, cpa_host, host_domain, otel_host, cpa_upstream=None, policy_upstream=None, bridge_host=None, absent_bridge=False):
     sites = {}
     wildcard_redirects = 0
     for server in config.get("apps", {}).get("http", {}).get("servers", {}).values():
@@ -179,6 +179,45 @@ def check(config, loki_host, cpa_host, host_domain, otel_host, cpa_upstream=None
     check_push_door(sites, loki_host, "Loki", {"/loki/api/v1/push", "/ready"})
     check_push_door(sites, otel_host, "OTLP", {"/v1/traces", "/v1/logs", "/v1/metrics"})
 
+    if bridge_host and absent_bridge:
+        require(bridge_host not in sites, "Unconfigured observability read bridge must be omitted")
+    elif bridge_host:
+        bridge = sites.get(bridge_host)
+        require(bridge is not None, "Missing observability read bridge")
+        allowed_paths = {
+            "/loki/loki/api/v1/" + path for path in (
+                "query", "query_range", "labels", "label/*/values", "series",
+                "index/stats", "index/volume", "index/volume_range",
+                "detected_labels", "detected_fields", "patterns")
+        } | {
+            "/prometheus/api/v1/" + path for path in (
+                "query", "query_range", "labels", "label/*/values", "series",
+                "metadata", "status/buildinfo")
+        }
+        check_push_door(sites, bridge_host, "Observability read bridge", allowed_paths)
+        proxy_routes = [node for node in nodes(bridge)
+                        if any("path" in match for match in node.get("match", []))
+                        and any(child.get("handler") == "reverse_proxy" for child in nodes(node))]
+        require(len(proxy_routes) == 2
+                and all(len(route["match"]) == 1 and route["match"][0].get("method") == ["GET"]
+                        for route in proxy_routes), "Observability read bridge must only proxy GET queries")
+
+        expected_upstreams = {"/loki": "127.0.0.1:3100", "/prometheus": "127.0.0.1:19090"}
+        for route in proxy_routes:
+            paths = route["match"][0]["path"]
+            prefix = "/" + paths[0].split("/")[1]
+            upstream = expected_upstreams.pop(prefix, None)
+            require(upstream and all(path.startswith(prefix + "/") for path in paths),
+                    "Observability bridge paths must stay on their own backend")
+            rewrites = [node for node in nodes(route) if node.get("handler") == "rewrite"]
+            require(rewrites == [{"handler": "rewrite", "strip_path_prefix": prefix}],
+                    "Observability bridge must strip exactly the backend prefix")
+            proxies = [node for node in nodes(route) if node.get("handler") == "reverse_proxy"]
+            require(len(proxies) == 1 and proxies[0].get("upstreams") == [{"dial": upstream}],
+                    "Observability bridge must target the expected loopback listener")
+            require(set(proxies[0].get("headers", {}).get("request", {}).get("delete", []))
+                    == {"Authorization", "Tailscale-*"}, "Observability bridge must strip credentials and identity headers")
+
     if cpa_host is not None:
         require(cpa_host in sites, "Missing direct CPA route")
         check_cpa_catalog(sites[cpa_host], cpa_upstream, policy_upstream)
@@ -203,7 +242,9 @@ if __name__ == "__main__":
         cpa_host = None if args.absent_domain == "CPA_DOMAIN" else examples["CPA_DOMAIN"]
         check(config, examples["LOKI_DOMAIN"], cpa_host, examples["CADDY_HOST_DOMAIN"],
               examples["OTEL_DOMAIN"], Template(examples["CPA_UPSTREAM"]).substitute(examples),
-              Template(examples["POLICY_PROXY_UPSTREAM"]).substitute(examples))
+              Template(examples["POLICY_PROXY_UPSTREAM"]).substitute(examples),
+              examples.get("OBSERVABILITY_READ_DOMAIN"),
+              args.absent_domain == "OBSERVABILITY_READ_DOMAIN")
         for variable, upstream in MEDIA_UPSTREAMS.items():
             if variable not in examples:
                 continue  # Other hosts need not run media.

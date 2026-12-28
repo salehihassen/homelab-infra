@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+spec:
+  selector:
+    app.kubernetes.io/name: grafana
+  ports:
+    - {name: http, port: 3000, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: grafana
+        homelab.example/postgres-client: "true"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+        homelab.example/local-storage: "true"
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: grafana
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.2.2@sha256:ac461fb352abc50da10a51c7d02462e9c05488f11f53f14b3ad79a8145f638a0
+          env:
+            - {name: GF_SERVER_ROOT_URL, value: "https://grafana-k3s.${PRIVATE_ZONE}"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_SECURITY_COOKIE_SECURE, value: "true"}
+            - {name: GF_UNIFIED_ALERTING_EXECUTE_ALERTS, value: "false"}
+            - {name: GF_DATABASE_TYPE, value: postgres}
+            - {name: GF_DATABASE_HOST, value: "postgres-rw.postgres.svc.cluster.local:5432"}
+            - {name: GF_DATABASE_NAME, value: grafana}
+            - {name: GF_DATABASE_USER, value: grafana}
+            - {name: GF_DATABASE_SSL_MODE, value: verify-full}
+            - {name: GF_DATABASE_CA_CERT_PATH, value: /run/grafana-db/ca.crt}
+            - {name: GF_DATABASE_MAX_OPEN_CONN, value: "4"}
+            - {name: GF_DATABASE_MAX_IDLE_CONN, value: "2"}
+            - name: GF_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: grafana-runtime, key: db-password}
+            - {name: GOMEMLIMIT, value: 256MiB}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: grafana-runtime, key: admin-password}
+            - name: GF_SECURITY_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: grafana-runtime, key: encryption-key}
+            - name: BRIDGE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: grafana-runtime, key: bridge-password}
+          ports:
+            - {name: http, containerPort: 3000}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+          startupProbe:
+            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            failureThreshold: 30
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: scratch, mountPath: /var/lib/grafana}
+            - {name: db-ca, mountPath: /run/grafana-db, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: datasources, mountPath: /etc/grafana/provisioning/datasources, readOnly: true}
+            - {name: dashboards, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true}
+      volumes:
+        - name: scratch
+          emptyDir: {sizeLimit: 256Mi}
+        - name: db-ca
+          secret:
+            secretName: grafana-runtime
+            items:
+              - {key: db-ca, path: ca.crt}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: datasources
+          configMap: {name: grafana-datasources}
+        - name: dashboards
+          configMap: {name: grafana-dashboards}

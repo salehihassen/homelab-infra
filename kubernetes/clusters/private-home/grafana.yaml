@@ -1,0 +1,21 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: grafana
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/grafana
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+  dependsOn:
+    - name: envoy-gateway
+    - name: grafana-database
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  suspend: true

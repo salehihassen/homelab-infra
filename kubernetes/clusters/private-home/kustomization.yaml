@@ -8,3 +8,4 @@ resources:
   - gateway.yaml
   - databases.yaml
   - mcphub.yaml
+  - grafana.yaml

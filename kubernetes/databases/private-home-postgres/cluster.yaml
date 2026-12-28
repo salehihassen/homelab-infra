@@ -34,6 +34,8 @@ spec:
       - host all quotes all reject
       - host mcphub mcphub all scram-sha-256
       - host all mcphub all reject
+      - hostssl grafana grafana all scram-sha-256
+      - host all grafana all reject
     parameters:
       shared_buffers: 64MB
       max_connections: "50"

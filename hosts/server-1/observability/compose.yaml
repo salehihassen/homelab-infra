@@ -125,7 +125,9 @@ services:
       - --enable-feature=otlp-deltatocumulative
     restart: unless-stopped
     user: "1000:1000"
-    # No host port: Alloy writes and Grafana reads over the stack network.
+    # Private Caddy read bridge. No LAN or Tailscale listener here.
+    ports:
+      - "127.0.0.1:19090:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus-rules.yml:/etc/prometheus/prometheus-rules.yml:ro

@@ -79,8 +79,11 @@ spec:
               - kubernetes/apps/quotes
               - kubernetes/apps/calibre-web
               - kubernetes/apps/mcphub
+              - kubernetes/apps/grafana
+              - hosts/server-1/observability/grafana
               - kubernetes/infrastructure/cloudnative-pg
               - kubernetes/databases/private-home-postgres
+              - kubernetes/databases/private-home-postgres/app-databases/grafana
       - target:
           kind: Kustomization
           name: flux-system
