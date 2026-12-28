@@ -7,7 +7,6 @@ media-extract/routing.env	/opt/media-extract/routing.env
 observability/.env	/opt/observability/.env
 -	/opt/postgresql/postgres18.env
 -	/opt/postgres.env
--	/opt/postgresql/quotes.env
 -	/opt/komodo/komodo.env
 -	/opt/condenseit/telemetry.env
 -	/opt/langfuse/langfuse.env
@@ -18,7 +17,6 @@ home-automation/.env	/opt/homeassistant/compose.env
 postgres/.env	/opt/postgresql/compose.env
 komodo/.env	/opt/komodo/compose.env
 condenseit/.env	/opt/condenseit/compose.env
-countdown/.env	/opt/countdown/compose.env
 job-sentinel/.env	/opt/job-sentinel/compose.env
 jobsmith/.env	/opt/jobsmith/compose.env
 metube/.env	/opt/metube/compose.env
@@ -29,15 +27,12 @@ home-automation/routing.env	/opt/homeassistant/routing.env
 postgres/routing.env	/opt/postgresql/routing.env
 komodo/routing.env	/opt/komodo/routing.env
 condenseit/routing.env	/opt/condenseit/routing.env
-countdown/routing.env	/opt/countdown/routing.env
 job-sentinel/routing.env	/opt/job-sentinel/routing.env
 jobsmith/routing.env	/opt/jobsmith/routing.env
 metube/routing.env	/opt/metube/routing.env
 ai-gateway/routing.env	/opt/cpa/routing.env
 langfuse/routing.env	/opt/langfuse/routing.env
 caddy/.env	/opt/caddy/compose.env
-quotes/.env	/opt/quotes/compose.env
-quotes/routing.env	/opt/quotes/routing.env
 email-assist/.env	/opt/email-assist/compose.env
 email-assist/routing.env	/opt/email-assist/routing.env
 email-link-helper/.env	/opt/email-link-helper/compose.env

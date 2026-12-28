@@ -50,14 +50,6 @@ include:
       - protonmail-bridge/${STACK_ENV_FILE:-.env}
       - protonmail-bridge/${STACK_ROUTING_ENV_FILE:-routing.env}
   # Apps.
-  - path: quotes/compose.yaml
-    env_file:
-      - quotes/${STACK_ENV_FILE:-.env}
-      - quotes/${STACK_ROUTING_ENV_FILE:-routing.env}
-  - path: countdown/compose.yaml
-    env_file:
-      - countdown/${STACK_ENV_FILE:-.env}
-      - countdown/${STACK_ROUTING_ENV_FILE:-routing.env}
   - path: jobsmith/compose.yaml
     env_file:
       - jobsmith/${STACK_ENV_FILE:-.env}

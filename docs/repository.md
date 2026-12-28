@@ -68,8 +68,8 @@ requiring it, or requires a stack it does not use. Current graph:
 
 | Stack | Requires |
 | --- | --- |
-| postgres, ai-gateway, caddy, komodo, home-automation, protonmail-bridge, countdown, metube, job-sentinel, media-extract | - |
-| quotes, langfuse | postgres |
+| postgres, ai-gateway, caddy, komodo, home-automation, protonmail-bridge, metube, job-sentinel, media-extract | - |
+| langfuse | postgres |
 | observability | langfuse |
 | jobsmith, condenseit | ai-gateway |
 | email-assist | postgres, ai-gateway, protonmail-bridge |

@@ -99,9 +99,10 @@ are ready, and only then applies Quotes.
 
 ## Moving Quotes' data from server-1
 
-Quotes' data was database `ductape` in server-1's Compose PostgreSQL. Once
-Flux has applied `quotes`, move it once, with both copies of the app stopped
-so no write is lost:
+Quotes' data was database `ductape` in server-1's Compose PostgreSQL. It was
+moved once, on 2026-12-23, after Flux had applied `quotes`, with both copies
+of the app stopped so no write was lost. The steps are kept as a record; the
+Compose copy they stop no longer exists:
 
 ```bash
 K="kubectl --context private-home"
@@ -136,9 +137,8 @@ from stopping the Compose copy until DNS points at the cluster.
 
 ## The Compose copies
 
-server-1's `countdown` stack and both Compose Caddy sites keep running until
-DNS has moved. The Compose `quotes` stays stopped after the move, and `ductape`
-stays in server-1's PostgreSQL as the pre-move copy (still in its nightly
-backup) until a separate change removes both Compose copies. Before it, point
-the Home Assistant panel that embeds Countdown through server-1's LAN port 8081
-at `https://countdown.<zone>`.
+server-1's Compose `countdown` and `quotes` stacks and their Caddy sites were
+removed once DNS had moved. A final dump of `ductape` was kept on server-1,
+outside the repo, before the database and its role `quotes` were dropped
+there. The cluster's `quotes` database and its B2 backups now hold the only
+live copy.
