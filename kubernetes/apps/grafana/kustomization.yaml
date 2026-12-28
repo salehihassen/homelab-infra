@@ -5,7 +5,7 @@ components:
   - ../../../hosts/server-1/observability/grafana
 resources:
   - namespace.yaml
-  - storage.yaml
+  - disruption-budget.yaml
   - workload.yaml
   - network-policy.yaml
   - httproute.yaml

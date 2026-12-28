@@ -48,3 +48,29 @@ spec:
     - apiVersion: postgresql.cnpg.io/v1
       kind: Database
       current: has(status.applied) && status.applied
+---
+# Optional until Grafana inputs exist. Keep the shared Postgres reconciliation
+# independent of this role so absent Grafana credentials cannot block other apps.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: grafana-database
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: postgres
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/databases/private-home-postgres/app-databases/grafana
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  suspend: true
+  wait: true
+  healthCheckExprs:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: DatabaseRole
+      current: has(status.applied) && status.applied
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Database
+      current: has(status.applied) && status.applied

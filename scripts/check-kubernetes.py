@@ -323,10 +323,14 @@ def check_postgres(path):
     for name, role in roles.items():
         # The role's own database first, then a reject for every other one.
         own = [d["spec"]["name"] for d in of_kind(docs, "Database") if d["spec"]["owner"] == name]
-        check((own and all(f"host {db} {name} all scram-sha-256" in hba for db in own)
-               and f"host all {name} all reject" in hba
-               and max(hba.index(f"host {db} {name} all scram-sha-256") for db in own)
-               < hba.index(f"host all {name} all reject")),
+        allowed = [
+            min((index for index, rule in enumerate(hba)
+                 if rule in (f"host {db} {name} all scram-sha-256",
+                             f"hostssl {db} {name} all scram-sha-256")), default=len(hba))
+            for db in own
+        ]
+        check((allowed and f"host all {name} all reject" in hba
+               and max(allowed) < hba.index(f"host all {name} all reject")),
               f"PostgreSQL role {name}: pg_hba must let it open only its own database")
         check(role.get("passwordSecret", {}).get("name"), f"PostgreSQL role {name}: password comes from a Secret")
         check(not role.get("superuser") and not role.get("createrole") and not role.get("bypassrls"),

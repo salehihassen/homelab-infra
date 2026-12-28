@@ -1,0 +1,30 @@
+# Password must match the app runtime Secret (docs/kubernetes/grafana-migration.md).
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: grafana
+spec:
+  cluster: {name: postgres}
+  name: grafana
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  replication: false
+  bypassrls: false
+  inherit: false
+  inRoles: []
+  # Two replicas use up to 4 each.
+  connectionLimit: 12
+  passwordSecret: {name: grafana-db-password}
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: grafana
+spec:
+  cluster: {name: postgres}
+  name: grafana
+  owner: grafana
+  databaseReclaimPolicy: retain

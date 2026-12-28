@@ -13,6 +13,7 @@ spec:
   wait: true
   dependsOn:
     - name: envoy-gateway
+    - name: grafana-database
   postBuild:
     substituteFrom:
       - kind: Secret
