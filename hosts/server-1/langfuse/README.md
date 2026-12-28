@@ -42,10 +42,50 @@ The project key pair is also in `/opt/observability/secrets/langfuse_public_key`
 and `langfuse_secret_key` (no trailing newline) for Alloy. If you rotate the keys
 in the Langfuse UI, update those two files and recreate `alloy`.
 
+## Costs
+
+Langfuse shows **API-equivalent cost**: tokens at list API prices, not what the
+subscriptions cost. CPAMP's price book is the source of truth.
+`scripts/langfuse-cost-sync.py` runs every minute as a user timer:
+
+- **Prices:** each CPAMP price becomes a custom model definition with a start
+  date. A price change adds a newer definition, named `<model> @ <date>`; prices
+  are never edited or deleted.
+  Langfuse calculates a cost once, when a call is ingested, so recorded costs
+  don't change. Don't edit or delete the `cpamp-*` definitions by hand.
+- **Codex:** Codex puts token counts in its log events, not its spans. Each call
+  is added as a `codex model usage` generation under its `codex.sampling` span,
+  with a cost frozen in the state database.
+- **Names:** a gateway route uses its upstream model's price, as in CPAMP.
+  Reasoning-effort suffixes and new gateway prefixes match automatically.
+
+Limits:
+
+- A call ingested before CPAMP has a price for its model stays without a cost.
+  The job lists such models as `unpriced_models` in its journal; run the backfill
+  below once the price exists. Codex calls wait up to seven days for a price.
+- Costs exist only for calls that reach Langfuse. CPAMP's totals also include
+  clients that send no telemetry.
+
+`scripts/langfuse-cost-backfill.py` repairs calls recorded without a cost, at the
+newest prices. It uses the same environment, reports by default and writes with
+`--apply --originals DIR`. It inserts newer row versions into ClickHouse (there is
+no API for this) and first saves the originals to `DIR`. They hold prompts and
+replies, so keep `DIR` private and outside the backed-up paths. Stop the timer
+while it runs. After a Langfuse upgrade, check that `events_full` is still the
+source table of `events_core_mv` before using it.
+
+Install: copy `cost-sync/cost-sync.env.example` to `/opt/langfuse/cost-sync.env`
+(mode 0600) and set the paths. Link `cost-sync/langfuse-cost-sync.{service,timer}`
+into `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and
+`systemctl --user enable --now langfuse-cost-sync.timer`. Collection starts at the
+first run; `--since-hours N` also collects earlier Codex calls that Loki still
+has. `--dry-run` prints the resolved prices and writes nothing.
+
 ## Data and backup
 
-- Backed up: the env files and the `langfuse` Postgres database (users, projects,
-  keys, settings).
+- Backed up: the env files, the `langfuse` Postgres database (users, projects,
+  keys, settings, prices) and the cost-sync state database.
 - Not backed up: ClickHouse (traces), MinIO (raw ingestion events) and Redis
   (queue). Agent session histories are backed up in place on the collector or
   synced to `/opt/agent-archive` for remote clients; see `docs/agent-telemetry.md`
