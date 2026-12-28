@@ -17,6 +17,7 @@ common:
 
 memberlist:
   advertise_addr: ${POD_IP}
+  rejoin_interval: 1m
   join_members:
     - loki-ring.loki.svc.cluster.local:7946
 
@@ -27,7 +28,7 @@ ingester:
   wal:
     enabled: true
     dir: /var/lib/loki/wal
-    flush_on_shutdown: true
+    flush_on_shutdown: false
     replay_memory_ceiling: 512MB
 
 schema_config:

@@ -51,10 +51,12 @@ claim pinned until a replacement disk is deliberately provisioned.
 
 Use a dedicated private Backblaze B2 bucket and a dedicated app key scoped
 to that bucket. The bucket must be reachable when server-1 is down. Give
-the key listing, read, write and delete permissions. Check lifecycle rules
-so deleted objects and older versions do not keep accruing indefinitely.
-Do not set a lifecycle that deletes current chunks before Loki's 14-day
-retention can run. Keep the full log payloads and all credentials private.
+the key listing, read, write and delete permissions. Configure the bucket lifecycle to remove hidden
+versions with `daysFromHidingToDeleting` (for example, 1 day) and leave
+`daysFromUploadingToHiding` unset so Loki controls when live objects expire.
+Measure object growth and requests during rehearsal. With three writers,
+storage can approach three times the ingested volume if chunks do not
+deduplicate. Keep the full log payloads and all credentials private.
 
 Apply the Loki namespace. Create Secret `loki/loki-object-storage` from
 protected files with these keys:
@@ -85,35 +87,66 @@ a public route:
 
 ```bash
 kubectl --context private-home -n loki rollout status statefulset/loki
-kubectl --context private-home -n loki port-forward --address 127.0.0.1 svc/loki 3310:3100
+kubectl --context private-home -n loki port-forward --address 127.0.0.1 pod/loki-0 3310:3100
+# On a separate terminal:
+kubectl --context private-home -n loki port-forward --address 127.0.0.1 pod/loki-1 3311:3100
 ```
 
-1. Push timestamped, numbered synthetic entries. Verify a query through a
-   different replica returns them. Shut down one test replica abruptly,
-   verify writes are still accepted through a surviving replica, and verify
-   both the old and new entries can be read. Let that replica return and its
-   WAL replay. Recheck the latest entries and ring membership.
-2. Flush the synthetic entries and confirm another clean instance can query
+1. Label timestamped, numbered synthetic entries with a distinct label such
+   as `migration_rehearsal` so they are easy to filter. The Kubernetes
+   manifests use Loki's single tenant, so these entries share the production
+   tenant until retention removes them. The isolated container rehearsal
+   used its own fixture tenant and index prefix.
+2. Verify queries through both replicas. During a planned control-plane node
+   outage, measure read and write continuity through endpoint removal and
+   ring heartbeat expiry. Check `/ring`, `/distributor/ring`,
+   `/scheduler/ring`, `/compactor/ring` and `/memberlist` on surviving Pods.
+   Confirm the replica rejoins and replays its WAL when the node returns.
+   Separately test a network partition and a replica starting without DNS.
+   After connectivity returns, confirm gossip converges within the periodic
+   rejoin cycle. Configure monitoring for fewer than three memberlist peers
+   or healthy ingesters before production use.
+3. During a rehearsal with one replica unavailable, verify a StatefulSet
+   template update does not take down a second replica. The rolling update
+   limit protects controller-initiated changes while the disruption budget
+   governs evictions.
+4. Flush the synthetic entries and confirm another clean instance can query
    them from B2. Verify the compactor is elected and expiry works. Check that
    its persistent working directory has room for retention jobs.
-3. Before sending real data, rehearse an object-store network interruption
+5. Before sending real data, rehearse an object-store network interruption
    and recovery. Measure ingestion and validate available WAL space, warning
    signals, retries, and the queue limits on each source. Do not deliberately
    break the production source or assert lossless ingestion from an offline
    source. A backlog still on a failed node can be lost.
-4. Add a Gateway-hosted, authenticated **push-only** endpoint in a follow-up.
+6. Add a Gateway-hosted, authenticated **push-only** endpoint in a follow-up.
    Deploy a redundant OTLP receiver with persistent queues and preserve
    redaction and forwarding. Tune producer and receiver retries before cutover.
    During dual-write, cap retries on the trial destination so it cannot stall
-   delivery to the current one.
-5. Add a read-only Grafana query path and a second datasource. Compare queries
+   delivery to the current one. Measure steady and burst rates per writer.
+   A global ingestion limit is shared across distributors, and a reused
+   connection may send all of a client's traffic to one replica. Set and
+   test explicit ingestion and burst limits before switching traffic.
+7. Add a read-only Grafana query path and a second datasource. Compare queries
    and numbered entries through a controlled server-1 outage. Make new Loki
    the default only after testing the full write and read paths, including the
    period after an ingester heartbeat expires. Keep historical queries on the
    old source until they fall outside the retention window.
 
-Rollback during rehearsal means suspending Loki and scaling only its
-StatefulSet to zero. Keep the PVCs, archived history and B2 objects. To
+Routine restarts replay the local WAL. Before a planned scale-down, stop
+incoming writes and use per-Pod loopback forwards to call
+`POST /ingester/shutdown?flush=true&terminate=false&delete_ring_tokens=false`.
+Confirm the flush completes and the latest accepted entries can be queried
+from object storage before stopping the final replica. If B2 is unavailable,
+retain the WAL and defer any action that would discard it.
+
+For rehearsal rollback suspend its Kustomization and scale only the Loki
+StatefulSet to zero. Keep the PVCs, archived history and B2 objects. If a
+node is permanently lost, fence it before force-deleting its stuck Pod.
+Preserve the old retained PV for recovery. After confirming the other
+replicas and bucket hold the required data, replace the failed ordinal's
+PVC and provision a new local PV on its replacement node. Use the same
+placement label only after removing it from the retired node. Verify the
+new claim binds to the replacement storage before accepting traffic. To
 retire the manifests, remove the Flux Kustomization and its sparse checkout
 entry first, wait for the live source to apply that list, then remove the
 application folder in a later PR. Pruning is disabled, so live resources need
