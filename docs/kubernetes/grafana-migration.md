@@ -6,7 +6,9 @@ its existing WAL and nightly backups cover Grafana's database. Both replicas
 use the same credential encryption key. Writable Pod files are scratch.
 The Gateway relays on the two storage nodes serve `grafana-k3s.<PRIVATE_ZONE>`.
 
-The Grafana and database Flux Kustomizations ship suspended. Compose Grafana
+The Grafana and database Flux Kustomizations ship suspended. The shared
+PostgreSQL Kustomization applies the Grafana authentication rules at merge.
+Compose Grafana
 continues to evaluate alerts during rehearsal. Loki, Prometheus and Alloy
 still run on server-1. The optional authenticated bridge lets Grafana query
 their history. Losing server-1 leaves Grafana and its database available, with
@@ -52,13 +54,40 @@ log and metric queries through the bridge unavailable until server-1 returns.
 
    Set `cnpg.io/reload=true` on the role password Secret. For `db-ca`, copy
    only the public `ca.crt` from `postgres/postgres-ca`. Grafana verifies the
-   certificate for `postgres-rw.postgres.svc.cluster.local`. Refresh the CA
-   copy and restart Grafana if that CA rotates. Keep the encryption key stable
-   so both replicas can read datasource credentials and restored data.
+   certificate for `postgres-rw.postgres.svc.cluster.local`. Set up recurring
+   CA refresh and expiry monitoring before enabling Grafana (see below).
+   Keep the encryption key stable so both replicas can read datasource
+   credentials and restored data.
 6. Verify the two eligible nodes have room for both Grafana and PostgreSQL.
    The database role is isolated to its own database over TLS and capped at
    12 connections. Each Grafana replica uses at most four. Verify the backup
    plan covers the protected Secrets and their recovery files.
+
+## PostgreSQL trust rotation
+
+CNPG's generated CA currently has a 90-day lifetime and renews before expiry.
+Grafana's copy does not renew by itself. An expired copy can make both Pods
+lose database access. Use a trusted operator task scheduled daily from a host
+that can reach private-home during a server-1 outage. Keep the operator
+credentials outside the Grafana Pods. Schedule the following helper. It
+compares the public `ca.crt` with the runtime copy, updates only that key when
+it changes, and uses its digest to roll the Deployment once per CA. Wire the
+task's failure result to operator alerting. It fails on fewer than seven days
+remaining in the source certificate or if the rollout does not become Ready.
+
+```bash
+python3 scripts/refresh-grafana-db-ca.py
+```
+
+Check the copied certificate separately while troubleshooting:
+
+```bash
+kubectl --context private-home -n grafana get secret grafana-runtime \
+  -o jsonpath='{.data.db-ca}' | base64 -d | openssl x509 -noout -checkend 604800 -enddate
+```
+
+Copy only `ca.crt`. The CNPG CA Secret also holds the signing key and must
+stay inaccessible to Grafana's runtime identity.
 
 ## Rehearse and cut over
 
@@ -86,8 +115,11 @@ controlled server-1 outage, verify the UI and tracked dashboards still open,
 that queries to the Compose bridge fail visibly, and that they recover after
 the host returns.
 
-Keep Compose Grafana authoritative for notifications. Alert evaluation and
-plugin provisioning need an explicit migration before retiring it.
+Keep Compose Grafana authoritative for notifications. Before moving the
+alert evaluator, configure Grafana alerting HA peering using a headless
+Service, `ha_peers`, and matching TCP and UDP 9094 NetworkPolicies. Rehearse
+notification delivery and deduplication with one replica offline. Verify
+plugin provisioning before retiring Compose Grafana.
 To roll back the rehearsal, suspend the Grafana Kustomization and scale its
 Deployment to zero. Preserve the database, credentials and Compose backup.
 Remove the rehearsal route, DNS and bridge only after verifying no remaining
