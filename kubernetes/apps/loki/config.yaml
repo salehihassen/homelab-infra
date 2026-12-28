@@ -1,0 +1,96 @@
+# Access is restricted by the NetworkPolicies. The writer ingress will get
+# separate authentication before any production client uses this cluster.
+auth_enabled: false
+# Mark the endpoint unready before stopping its workers.
+shutdown_delay: 15s
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9095
+  graceful_shutdown_timeout: 60s
+
+common:
+  path_prefix: /var/lib/loki
+  replication_factor: 3
+  ring:
+    instance_addr: ${POD_IP}
+    kvstore:
+      store: memberlist
+
+memberlist:
+  advertise_addr: ${POD_IP}
+  rejoin_interval: 1m
+  join_members:
+    - loki-ring.loki.svc.cluster.local:7946
+
+ingester:
+  lifecycler:
+    # A failed peer must not withdraw healthy backends from the Service.
+    readiness_check_ring_health: false
+  wal:
+    enabled: true
+    dir: /var/lib/loki/wal
+    flush_on_shutdown: false
+    replay_memory_ceiling: 512MB
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: s3
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+storage_config:
+  aws:
+    endpoint: ${LOKI_S3_ENDPOINT}
+    region: ${LOKI_S3_REGION}
+    bucketnames: ${LOKI_S3_BUCKET}
+    s3forcepathstyle: true
+    access_key_id: ${LOKI_S3_ACCESS_KEY_ID}
+    secret_access_key: ${LOKI_S3_SECRET_ACCESS_KEY}
+
+# The other query caches inherit this per-cache limit.
+chunk_store_config:
+  chunk_cache_config:
+    embedded_cache:
+      enabled: true
+      max_size_mb: 64
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 16
+
+limits_config:
+  retention_period: 336h
+  reject_old_samples: true
+  reject_old_samples_max_age: 336h
+  allow_structured_metadata: true
+  volume_enabled: true
+  max_line_size: 1MB
+  max_line_size_truncate: true
+  max_structured_metadata_size: 1MB
+  otlp_config:
+    resource_attributes:
+      attributes_config:
+        - action: index_label
+          attributes: [host.name]
+
+# A ring elects one active compactor across the three monolithic processes.
+compactor:
+  working_directory: /var/lib/loki/compactor
+  retention_enabled: true
+  delete_request_store: s3
+  # The next elected compactor must see any pending deletions.
+  deletion_marker_object_store_prefix: deletion-markers/
+  compactor_ring:
+    kvstore:
+      store: memberlist
+
+analytics:
+  reporting_enabled: false

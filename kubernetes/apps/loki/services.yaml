@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-ring
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: loki
+  ports:
+    - {name: gossip-tcp, port: 7946, protocol: TCP}
+    - {name: gossip-udp, port: 7946, protocol: UDP}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki
+spec:
+  selector:
+    app.kubernetes.io/name: loki
+  ports:
+    - {name: http, port: 3100}

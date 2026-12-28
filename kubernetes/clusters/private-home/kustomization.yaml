@@ -9,3 +9,4 @@ resources:
   - databases.yaml
   - mcphub.yaml
   - grafana.yaml
+  - loki.yaml

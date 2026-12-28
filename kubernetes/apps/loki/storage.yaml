@@ -1,0 +1,69 @@
+# Mount a dedicated filesystem on each labeled node before enabling Loki.
+# The data subdirectory must only exist inside that mount. Without the
+# volume mounted, the local PV's path fails instead of writing to root.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: loki-local
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: loki-data-1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  capacity: {storage: 12Gi}
+  accessModes: [ReadWriteOnce]
+  storageClassName: loki-local
+  persistentVolumeReclaimPolicy: Retain
+  local:
+    path: /var/lib/loki-storage/data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/loki-storage, operator: In, values: ["1"]}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: loki-data-2
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  capacity: {storage: 12Gi}
+  accessModes: [ReadWriteOnce]
+  storageClassName: loki-local
+  persistentVolumeReclaimPolicy: Retain
+  local:
+    path: /var/lib/loki-storage/data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/loki-storage, operator: In, values: ["2"]}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: loki-data-3
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  capacity: {storage: 12Gi}
+  accessModes: [ReadWriteOnce]
+  storageClassName: loki-local
+  persistentVolumeReclaimPolicy: Retain
+  local:
+    path: /var/lib/loki-storage/data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/loki-storage, operator: In, values: ["3"]}
