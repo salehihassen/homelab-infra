@@ -27,6 +27,7 @@ home-automation/routing.env	/opt/homeassistant/routing.env
 postgres/routing.env	/opt/postgresql/routing.env
 komodo/routing.env	/opt/komodo/routing.env
 condenseit/routing.env	/opt/condenseit/routing.env
+hermes/routing.env	/opt/hermes/routing.env
 job-sentinel/routing.env	/opt/job-sentinel/routing.env
 jobsmith/routing.env	/opt/jobsmith/routing.env
 metube/routing.env	/opt/metube/routing.env
