@@ -85,10 +85,13 @@ spec:
             capabilities: {drop: [ALL]}
           readinessProbe:
             httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            periodSeconds: 10
           livenessProbe:
             tcpSocket: {port: http}
           startupProbe:
             httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
             failureThreshold: 30
             periodSeconds: 5
           resources:

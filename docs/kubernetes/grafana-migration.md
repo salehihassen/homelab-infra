@@ -121,7 +121,8 @@ Service, `ha_peers`, and matching TCP and UDP 9094 NetworkPolicies. Rehearse
 notification delivery and deduplication with one replica offline. Verify
 plugin provisioning before retiring Compose Grafana.
 To roll back the rehearsal, suspend the Grafana Kustomization and scale its
-Deployment to zero. Preserve the database, credentials and Compose backup.
+Deployment to zero. Suspend `grafana-database` if rolling back its reconciliation
+as well. Preserve the database, credentials and Compose backup.
 Remove the rehearsal route, DNS and bridge only after verifying no remaining
 clients use them. With pruning disabled, remove any retained resources explicitly.
 
@@ -129,8 +130,12 @@ To retire the Git resources, use two merges. First remove the Grafana Flux
 Kustomization from the cluster's `kustomization.yaml` and drop
 `kubernetes/apps/grafana` from `sparseCheckout` in `flux-instance.yaml`.
 Drop `hosts/server-1/observability/grafana` from the list in the same merge
-if nothing in Flux imports its dashboard component. Wait for the live source
-to drop the entries before deleting either folder in a later PR.
+if nothing in Flux imports its dashboard component. When retiring the database,
+first remove the `grafana-database` Kustomization from
+`kubernetes/clusters/private-home/databases.yaml` and drop
+`kubernetes/databases/private-home-postgres/app-databases/grafana` from the
+same sparse list. Wait for the live source to drop the entries before
+deleting the corresponding folders in a later PR.
 
 ```bash
 kubectl --context private-home -n flux-system get gitrepository flux-system -o jsonpath='{.spec.sparseCheckout}'
@@ -145,6 +150,16 @@ After Flux reconciles that revision, delete the retained policy.
 ```bash
 kubectl --context private-home -n envoy-gateway-system delete networkpolicy envoy-to-grafana --ignore-not-found
 ```
+
+When retiring the database, stop Grafana first and verify a final backup.
+After the database Kustomization is removed from Git and Flux, delete the
+retained `Database/grafana` and `DatabaseRole/grafana` objects in `postgres`
+if they are no longer needed. Their retain policies leave the actual
+database and login intact. Keep both Grafana `pg_hba` lines while that login
+can still connect. If permanently decommissioning the database, explicitly
+retire the login and database through the DBA workflow, verify the login is
+gone, then remove its `pg_hba` entries in a later change. Keep the
+credentials and matching key while a restore may still need them.
 
 ## Remaining migrations
 
