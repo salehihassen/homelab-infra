@@ -16,7 +16,7 @@ Since 2026-10-05 these containers carry `compose_project="opt"`, not
 - Loki: `127.0.0.1:3100`
 - Alloy UI: `127.0.0.1:12345`
 - Alloy OTLP/HTTP receiver: `127.0.0.1:4318` (agent telemetry)
-- Prometheus: no host port; Grafana and Alloy reach `prometheus:9090` on the stack network
+- Prometheus: Compose clients use `prometheus:9090`; `127.0.0.1:19090` serves the optional [K3s Grafana read bridge](../../../docs/kubernetes/grafana-migration.md)
 
 The ports are loopback-only. Caddy already exposes Grafana through the configured
 `GRAFANA_DOMAIN`, with Grafana's login, and Loki through `LOKI_DOMAIN` on the

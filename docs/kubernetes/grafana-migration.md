@@ -38,9 +38,14 @@ SQLite copy. Changes made in one UI do not replicate to the other.
    `0750`. Keep the directory separate from the Compose Grafana data. Start
    with an empty destination and copy `grafana.db` using the SQLite online
    backup API or the existing consistent Restic export. Verify the snapshot
-   with `PRAGMA integrity_check`. Do not copy a live database with ordinary
-   file copy. Audit installed plugins and copy any required compatible plugin
-   directories separately as UID 472.
+   with `PRAGMA integrity_check`. With the destination offline, install the
+   verified snapshot as `grafana.db`, owned by `472:472` with mode `0640`.
+   Check that no old `grafana.db-wal` or `grafana.db-shm` files remain alongside
+   the replacement. Archive the previous destination database and its sidecars
+   together before replacing them. Set the file ownership explicitly on the
+   node because the local volume does not fix imported file permissions.
+   Do not copy a live database with ordinary file copy. Audit installed plugins
+   and copy any required compatible plugin directories separately as UID 472.
 5. Apply the Grafana namespace manifest. Create `grafana/grafana-runtime`
    from protected files with keys `admin-password`, `encryption-key` and
    `bridge-password`. Use the existing Grafana encryption key that matches
@@ -68,9 +73,10 @@ Streaming Loki tail and datasource administration are outside this pilot.
 
 Keep editing dashboards and notification configuration in the Compose
 instance during rehearsal. Before making K3s Grafana authoritative, freeze
-edits, scale the K3s workload down under suspended reconciliation, take a new
-consistent SQLite copy, and resume it. Move alert evaluation and protected
-Discord delivery in a follow-up before retiring Compose Grafana. Alert
+edits, scale the K3s workload down under suspended reconciliation, repeat
+the verified SQLite copy, ownership and sidecar checks from step 4, and
+resume reconciliation. Move alert evaluation and protected Discord delivery
+in a follow-up before retiring Compose Grafana. Alert
 evaluation is disabled on the K3s copy to prevent duplicate notifications.
 
 To roll back the rehearsal, suspend Flux and scale StatefulSet `grafana` to
@@ -79,6 +85,27 @@ With pruning disabled, explicitly remove resources that should disappear.
 Retain the PVC, snapshot and Secrets until recovery is no longer needed.
 Remove the optional bridge settings and loopback Prometheus binding in the
 Compose checkout when nothing uses them.
+
+To retire the Git resources, use two merges. First remove the Grafana Flux
+Kustomization from the cluster's `kustomization.yaml` and drop
+`kubernetes/apps/grafana` from `sparseCheckout` in `flux-instance.yaml`.
+Drop `hosts/server-1/observability/grafana` from the list in the same merge
+if nothing in Flux imports its dashboard component. Wait for the live source
+to drop the entries before deleting either folder in a later PR.
+
+```bash
+kubectl --context private-home -n flux-system get gitrepository flux-system -o jsonpath='{.spec.sparseCheckout}'
+```
+
+Deleting any folder that the live source still lists blocks every private-home
+Flux fetch. If only Compose Grafana is retired, retain the dashboard component
+while K3s Grafana imports it, or move it and update the component reference and
+sparse list first. Remove the Grafana allow policy from the Gateway manifests.
+After Flux reconciles that revision, delete the retained policy.
+
+```bash
+kubectl --context private-home -n envoy-gateway-system delete networkpolicy envoy-to-grafana --ignore-not-found
+```
 
 ## Remaining migrations
 

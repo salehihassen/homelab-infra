@@ -10,7 +10,7 @@ https://{$OBSERVABILITY_READ_DOMAIN} {
 
 	@loki_query {
 		method GET
-		path /loki/loki/api/v1/query /loki/loki/api/v1/query_range /loki/loki/api/v1/labels /loki/loki/api/v1/label/*/values /loki/loki/api/v1/series /loki/loki/api/v1/index/stats /loki/loki/api/v1/index/volume /loki/loki/api/v1/index/volume_range
+		path /loki/loki/api/v1/query /loki/loki/api/v1/query_range /loki/loki/api/v1/labels /loki/loki/api/v1/label/*/values /loki/loki/api/v1/series /loki/loki/api/v1/index/stats /loki/loki/api/v1/index/volume /loki/loki/api/v1/index/volume_range /loki/loki/api/v1/detected_labels /loki/loki/api/v1/detected_fields /loki/loki/api/v1/patterns
 	}
 	handle @loki_query {
 		import observability_read_auth
