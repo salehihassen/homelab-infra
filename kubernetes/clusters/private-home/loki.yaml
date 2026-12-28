@@ -1,0 +1,15 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: loki
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  path: ./kubernetes/apps/loki
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: false
+  wait: true
+  # Provision storage and credentials before a rehearsal with synthetic data.
+  suspend: true
