@@ -49,8 +49,8 @@ spec:
       kind: Database
       current: has(status.applied) && status.applied
 ---
-# Optional until Grafana inputs exist. Keep the shared Postgres reconciliation
-# independent of this role so absent Grafana credentials cannot block other apps.
+# If Grafana's database password is missing, Flux can still set up
+# PostgreSQL and its other apps.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -65,7 +65,7 @@ spec:
   path: ./kubernetes/databases/private-home-postgres/app-databases/grafana
   sourceRef: {kind: GitRepository, name: flux-system}
   prune: false
-  suspend: true
+  suspend: false
   wait: true
   healthCheckExprs:
     - apiVersion: postgresql.cnpg.io/v1
