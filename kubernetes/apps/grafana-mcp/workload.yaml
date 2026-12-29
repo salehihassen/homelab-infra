@@ -44,6 +44,7 @@ spec:
             - --enabled-tools=search,datasource,dashboard,prometheus,loki
             - --disable-write
             - --disable-api
+            - --usage-stats=disabled
             - --prometheus-guardrail-mode=enforce
             - --prometheus-guardrail-max-range=24h
             - --prometheus-guardrail-max-points=1500
