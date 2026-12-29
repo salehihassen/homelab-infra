@@ -17,8 +17,9 @@ spec:
   bypassrls: false
   inherit: false
   inRoles: []
-  # The app opens a connection per request and per mailbox sync.
-  connectionLimit: 10
+  # The app opens a connection per request and per mailbox sync: two
+  # mailboxes, the health check and one user's requests.
+  connectionLimit: 8
   passwordSecret: {name: email-assist-db-password}
   databaseRoleReclaimPolicy: retain
 ---

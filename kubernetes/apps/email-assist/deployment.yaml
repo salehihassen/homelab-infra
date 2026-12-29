@@ -88,6 +88,9 @@ spec:
               value: email_assist
             - name: PGUSER
               value: email_assist
+            # The server accepts this role over TLS only; don't fall back.
+            - name: PGSSLMODE
+              value: require
             # The key is /run/secrets/ai-key.
             - name: AI_BASE_URL
               value: https://${POLICY_PROXY_DOMAIN}/v1

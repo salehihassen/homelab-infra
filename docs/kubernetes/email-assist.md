@@ -10,9 +10,9 @@ The app has its own login; the site is reachable from the tailnet only.
 The app is stateless. Its mail index, scores, providers and web sessions are
 database `email_assist` in the cluster's PostgreSQL, set up like Quotes'
 ([private-home-apps.md](private-home-apps.md#quotes-database)): role
-`email_assist` owns only that database, `pg_hba` rejects it everywhere else,
-and it may open at most 10 connections. Its credentials are files from a
-Secret, mounted at `/run/secrets`.
+`email_assist` owns only that database, `pg_hba` rejects it everywhere else
+and accepts it only over TLS, and it may open at most 8 connections. Its
+credentials are files from a Secret, mounted at `/run/secrets`.
 
 It runs one replica, replaced with `Recreate`, because it indexes mail on a
 schedule in-process: two copies would index and score everything twice.
@@ -83,7 +83,7 @@ The cluster role gets a new password; server-1's stays as it is.
      sed -n "s/^EMAIL_ASSIST_${key#*:}_USERNAME=//p" "$d/compose.env" | tr -d '\r\n' > "$d/${key%%:*}-username"
      test -s "$d/${key%%:*}-username"
    done
-   $K create namespace email-assist
+   $K apply -f kubernetes/apps/email-assist/namespace.yaml
    $K -n email-assist create secret generic email-assist-secrets \
      $(for f in "$d"/secrets/* "$d"/state/* "$d/db-password"; do printf -- '--from-file=%s ' "$f"; done)
    $K -n email-assist create secret generic email-assist-accounts \
@@ -103,7 +103,7 @@ The cluster role gets a new password; server-1's stays as it is.
 
 3. Merge. Flux creates role and database `email_assist`, but no app. Before
    stopping anything, check that both exist:
-   `$K -n postgres get databaserole email-assist -o jsonpath='{.status.applied}'`
+   `kubectl --context private-home -n postgres get databaserole email-assist -o jsonpath='{.status.applied}'`
    and the same for `database email-assist` should print `true`.
 
 4. Move the data, with the Compose copy stopped so no write is lost. It
@@ -112,12 +112,16 @@ The cluster role gets a new password; server-1's stays as it is.
    the database empty, ready to retry. On the workstation:
 
    ```bash
+   (
+   set -euo pipefail
    K="kubectl --context private-home"
    ssh server-1 'cd <repo checkout>/hosts/server-1 && docker compose stop email-assist email-assist-imap-socket'
    primary=$($K -n postgres get pod -l cnpg.io/cluster=postgres,cnpg.io/instanceRole=primary -o name)
+   test -n "$primary"
    ssh server-1 'docker exec postgres sh -c '\''pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges --exclude-extension=vector email_assist'\' \
      | $K -n postgres exec -i "$primary" -c postgres -- \
          pg_restore -U postgres -d email_assist --role=email_assist --no-owner --single-transaction --exit-on-error
+   )
    ```
 
    `email_assist` has the `vector` extension but no column uses it, so it is
