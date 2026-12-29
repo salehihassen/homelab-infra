@@ -54,7 +54,7 @@ last only until the Pod is replaced. Change them in
 
 ## Moving it from server-1
 
-Flux's `email-assist` Kustomization starts **suspended**: started against an
+Flux's `email-assist` Kustomization started **suspended**: started against an
 empty database, the app would index every mailbox again and spend AI calls on
 mail that is already scored. The role and database are created with the rest
 of `postgres`, so its password Secret has to exist before Flux applies them.
@@ -130,7 +130,8 @@ The cluster role gets a new password; server-1's stays as it is.
    `email_assist`.
 
 5. Start the app with a follow-up change that removes `suspend: true` from
-   `email-assist` in `kubernetes/clusters/private-home/apps.yaml`.
+   `email-assist` in `kubernetes/clusters/private-home/apps.yaml`, and its
+   dependency on `postgres`, which is Ready only while every instance is.
    `flux resume` alone doesn't last: the next reconciliation of that file
    suspends it again. Once Flux has applied it, test through each ingress
    node before changing DNS:

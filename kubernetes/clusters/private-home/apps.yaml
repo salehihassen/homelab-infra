@@ -81,21 +81,18 @@ spec:
   wait: true
 ---
 # Email Assist, moved from server-1's Compose stack, with its own database in
-# the cluster's PostgreSQL (docs/kubernetes/email-assist.md). Suspended until
-# its data has been moved: started against an empty database, the app would
-# index every mailbox and spend AI calls on mail that is already scored. A
-# follow-up change removes suspend; `flux resume` alone would be undone by
-# the next reconciliation of this file.
+# the cluster's PostgreSQL (docs/kubernetes/email-assist.md). It doesn't wait
+# for postgres: that Kustomization is Ready only while every instance is, and
+# the app needs just the primary. Until its role and database exist, the app
+# fails its startup probe and is restarted.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
   name: email-assist
   namespace: flux-system
 spec:
-  suspend: true
   dependsOn:
     - name: envoy-gateway
-    - name: postgres
   interval: 10m
   retryInterval: 1m
   timeout: 5m
