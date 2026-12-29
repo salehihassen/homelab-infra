@@ -8,8 +8,8 @@ group's keys only to harnesses authorized to read that data.
 
 ## Activate
 
-The connector's Flux Kustomization ships suspended. Wait for Grafana and
-MCPHub's Flux dependencies to be Ready, and check that a dedicated Grafana
+The connector's Flux Kustomization is enabled. For a fresh install, suspend it
+until the Secret below exists. Check that a dedicated Grafana
 Viewer service-account token is available in a private file (mode `0600`, in
 a `0700` directory). The connector uses the token as stored, so the file must
 not end in a newline: write it with `printf '%s'`, not `echo`. Create the
@@ -21,8 +21,8 @@ kubectl --context private-home -n grafana-mcp create secret generic grafana-mcp-
   --from-file=viewer-token=/opt/grafana-mcp/credentials/viewer-token
 ```
 
-Set `suspend: false` in the connector’s Flux Kustomization in Git. After
-Flux applies the change, check the Deployment with
+With `suspend: false` in the connector’s Flux Kustomization in Git, wait for
+Flux to apply it, then check the Deployment with
 `kubectl --context private-home -n grafana-mcp rollout status deployment/grafana-mcp`.
 
 The hub's dashboard is disabled, so register the connector through its

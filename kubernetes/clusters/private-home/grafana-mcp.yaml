@@ -9,9 +9,9 @@ spec:
   timeout: 5m
   path: ./kubernetes/apps/grafana-mcp
   sourceRef: {kind: GitRepository, name: flux-system}
-  dependsOn:
-    - name: grafana
+  # Temporarily without `dependsOn: grafana`: Grafana's second replica cannot
+  # schedule while a storage node is offline, and one replica can serve this.
   prune: false
   wait: true
-  # Provision a dedicated Viewer token before starting the connector.
-  suspend: true
+  # Needs the grafana-mcp-access Secret (docs/kubernetes/grafana-mcp.md).
+  suspend: false
