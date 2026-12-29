@@ -49,8 +49,8 @@ spec:
       kind: Database
       current: has(status.applied) && status.applied
 ---
-# Keep the shared Postgres reconciliation independent of Grafana so missing
-# Grafana credentials cannot block other apps.
+# If Grafana's database password is missing, Flux can still set up
+# PostgreSQL and its other apps.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
