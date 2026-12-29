@@ -95,6 +95,15 @@ spec:
               app.kubernetes.io/name: calibre-web
       ports:
         - {protocol: TCP, port: 8083}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: email-assist
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: email-assist
+      ports:
+        - {protocol: TCP, port: 8000}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

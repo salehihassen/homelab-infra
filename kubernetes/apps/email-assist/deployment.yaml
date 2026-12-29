@@ -1,0 +1,187 @@
+# Email Assist, moved from server-1's Compose stack: read-only inbox triage.
+# The app is stateless; its mail state is database email_assist in the
+# cluster's PostgreSQL. It still uses two server-1 Compose services over the
+# tailnet: the AI policy proxy (through server-1's Caddy) and Proton Bridge
+# (through the Bridge's IMAP gateway). Its Secrets are created at bootstrap
+# (docs/kubernetes/email-assist.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: email-assist
+spec:
+  # The app indexes mail on a schedule in-process, so a second replica, or an
+  # overlapping rollout, would index everything twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: email-assist
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: email-assist
+        homelab.example/postgres-client: "true"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+      securityContext:
+        # The image's user; the Secret's files are readable through fsGroup.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Bridge IMAP for the app, which reads it from the Unix socket
+        # /mail/imap.sock (on server-1 a host-network relay provided it).
+        # HAProxy listens on that socket and forwards each connection to the
+        # Bridge's IMAP gateway on server-1. The app's STARTTLS runs through
+        # it, checked against the Bridge's own certificate.
+        - name: bridge-imap
+          image: haproxy:3.2.24-alpine3.24@sha256:1aca32ee932b96d2a75f1882909325839dd23c138ba9c6fd26e4d88179f30f13
+          restartPolicy: Always
+          volumeMounts:
+            - name: bridge-imap-config
+              mountPath: /usr/local/etc/haproxy
+              readOnly: true
+            - name: mail
+              mountPath: /mail
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          # HAProxy is listening on the socket: a socket file alone may be
+          # left over from a previous run in the same Pod. The kernel lists
+          # the listener under the temporary name HAProxy bound before
+          # renaming it, so this matches the prefix. The app starts once it
+          # passes.
+          startupProbe:
+            exec: {command: &listening [sh, -c, "test -S /mail/imap.sock && grep -qE ' 00010000 0001 01 [0-9]+ /mail/imap[.]sock' /proc/net/unix"]}
+            periodSeconds: 1
+            failureThreshold: 30
+          readinessProbe:
+            exec: {command: *listening}
+            periodSeconds: 30
+          livenessProbe:
+            exec: {command: *listening}
+            periodSeconds: 30
+      containers:
+        - name: email-assist
+          image: email-assist:sha-94fa82080a6577af191eb915280756836696615d@sha256:4583221bcb1a5e5ed6ebba49187f080d7457a5d269fd42307c1ac395799c1be1
+          env:
+            # The primary, wherever the operator has put it. The password is
+            # /run/secrets/db-password.
+            - name: PGHOST
+              value: postgres-rw.postgres.svc.cluster.local
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: email_assist
+            - name: PGUSER
+              value: email_assist
+            # The server accepts this role over TLS only; don't fall back.
+            - name: PGSSLMODE
+              value: require
+            # The key is /run/secrets/ai-key.
+            - name: AI_BASE_URL
+              value: https://${POLICY_PROXY_DOMAIN}/v1
+            - name: AI_MODEL
+              value: ai-policy/internal
+            - name: PUBLIC_ORIGIN
+              value: https://email-assist.${PRIVATE_ZONE}
+            - name: TZ
+              value: America/New_York
+            # Login and mailbox names; their passwords are files in
+            # /run/secrets.
+            - name: WEB_USERNAME
+              valueFrom:
+                secretKeyRef: {name: email-assist-accounts, key: web-username}
+            - name: MAIL_PROVIDERS
+              value: proton,zoho
+            - name: MAIL_PROTON_LABEL
+              value: Personal
+            - name: MAIL_PROTON_TYPE
+              value: bridge
+            - name: MAIL_PROTON_USERNAME
+              valueFrom:
+                secretKeyRef: {name: email-assist-accounts, key: proton-username}
+            - name: MAIL_PROTON_WEBMAIL
+              value: https://mail.proton.me/
+            - name: MAIL_ZOHO_LABEL
+              value: Business
+            - name: MAIL_ZOHO_HOST
+              value: imappro.zoho.com
+            - name: MAIL_ZOHO_USERNAME
+              valueFrom:
+                secretKeyRef: {name: email-assist-accounts, key: zoho-username}
+            - name: MAIL_ZOHO_WEBMAIL
+              value: https://mail.zoho.com/
+            - name: MAIL_ZOHO_FOCUS
+              value: >-
+                Prioritize clients, prospects, partners, invoices and payments, contracts, deadlines,
+                blocked work, and actionable issues. Rank SaaS notifications, vendor marketing,
+                cold sales pitches, and automated reports low.
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          # Startup creates or upgrades the tables before the port opens.
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+            failureThreshold: 24
+          # /health queries the database: the Pod leaves the Service while
+          # PostgreSQL is unreachable, but is not restarted for it.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets
+              readOnly: true
+            - name: mail
+              mountPath: /mail
+              readOnly: true
+            # Passwords entered in the UI land here and last only until the
+            # Pod is replaced; the Secret's files take precedence anyway.
+            - name: state
+              mountPath: /state
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # ai-key, bridge-cert.pem, db-password, web-password-hash,
+        # proton-imap-password and zoho-imap-password.
+        - name: secrets
+          secret:
+            secretName: email-assist-secrets
+            defaultMode: 0440
+        - name: bridge-imap-config
+          configMap:
+            name: bridge-imap
+        - name: mail
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: state
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}

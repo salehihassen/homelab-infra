@@ -36,6 +36,8 @@ spec:
       - host all mcphub all reject
       - hostssl grafana grafana all scram-sha-256
       - host all grafana all reject
+      - hostssl email_assist email_assist all scram-sha-256
+      - host all email_assist all reject
     parameters:
       shared_buffers: 64MB
       max_connections: "50"

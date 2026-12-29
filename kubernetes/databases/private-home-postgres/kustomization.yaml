@@ -10,3 +10,4 @@ resources:
   # One file per app: its DatabaseRole and Database.
   - app-databases/quotes.yaml
   - app-databases/mcphub.yaml
+  - app-databases/email-assist.yaml
