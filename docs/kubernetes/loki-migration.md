@@ -1,10 +1,17 @@
 # Migrate Loki to private-home
 
-The first change stages a parallel Loki cluster. Its Flux Kustomization is
-suspended. Compose still owns production ingestion and its 14-day local
-history. This change adds no HTTPRoute, production writer, or Grafana
-datasource. Test the new cluster using Kubernetes-authorized loopback
-port-forwards.
+Flux manages two Loki replicas while the third storage node is offline.
+Replication factor stays at three, so both active replicas must acknowledge
+writes. This enables tests and reconciliation while the other node is down.
+It provides no write availability during a replica loss or rolling restart.
+Use Kubernetes-authorized loopback port-forwards for synthetic writes.
+Production ingestion and the 14-day legacy history remain on Compose.
+There is no client HTTPRoute or production Grafana datasource here.
+
+When the third node is healthy, provision and label its WAL filesystem,
+restore the StatefulSet to three replicas in Git, and verify that the third
+claim binds before the full failover rehearsal. Do not switch production
+writers until that test passes.
 
 ## Preserve the existing log history
 
@@ -78,10 +85,10 @@ until follow-up policies are applied.
 
 ## Rehearsal and follow-up
 
-Before resuming Flux, verify DNS and the API are still available during
-a single-node failure and all three WAL mounts are present. Verify the
-ConfigMap renders using the pinned image's `-verify-config=true`, then resume
-the Loki Kustomization. Check three Ready Pods on distinct nodes, each with a
+Before the three-node rehearsal, verify DNS and the API are still
+available during a single-node failure and all three WAL mounts are present. Verify the
+ConfigMap renders using the pinned image's `-verify-config=true`, before reconciling the three-replica configuration. Check three Ready Pods
+on distinct nodes, each with a
 bound claim. Kubernetes port-forwarding reaches the rehearsal endpoint without
 a public route:
 
