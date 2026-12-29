@@ -9,11 +9,12 @@ spec:
   hostnames:
     - "mcphub.${PRIVATE_ZONE}"
   rules:
-    # Only the two scoped MCP groups and the legacy SSE message endpoint.
+    # Only scoped MCP groups and the legacy SSE message endpoint.
     # Keep the dashboard, management APIs and unscoped routes private.
     - matches:
         - path: {type: Exact, value: /mcp/toy-read}
         - path: {type: Exact, value: /mcp/toy-write}
+        - path: {type: Exact, value: /mcp/homelab-read}
         - path: {type: Exact, value: /sse/toy-read}
         - path: {type: Exact, value: /sse/toy-write}
         - path: {type: Exact, value: /admin/messages}
