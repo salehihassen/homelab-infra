@@ -100,7 +100,8 @@ def find_group():
 
 def reviewed(group):
     """Return the group's connectors, or stop if anything differs from the allowlist."""
-    members = {m["name"]: m for m in group["servers"]}
+    # A bare server name in place of an object would mean "all tools".
+    members = {m["name"]: m for m in group["servers"] if isinstance(m, dict)}
     if group.get("visibility") != "private" or len(members) != len(group["servers"]) or any(
             name not in CONNECTORS or not isinstance(m.get("tools"), list)
             or sorted(m["tools"]) != sorted(CONNECTORS[name]["tools"])
@@ -122,11 +123,15 @@ group = find_group()
 if reviewed(group) != set(CONNECTORS):
     sys.exit(f"Group {GROUP} is missing a connector")
 
-names = {key["name"] for key in api("GET", "/auth/keys")["data"]}
+keys = {key["name"]: key for key in api("GET", "/auth/keys")["data"]}
 for harness in args.harness:
     name = f"{GROUP}-{harness}"
     target = args.credentials / f"{name}-token"
-    if name in names:
+    if name in keys:
+        key = keys[name]
+        if (not key.get("enabled") or key.get("accessType") != "groups"
+                or key.get("allowedGroups") != [group["id"]]):
+            sys.exit(f"Key {name} is disabled or not limited to group {GROUP}")
         if not target.exists():
             sys.exit(f"Key {name} exists but {target} does not; revoke the key and rerun")
         print(f"Key {name} already exists")

@@ -75,11 +75,16 @@ earlier. To rotate, create a second token on the same service account and
 write it to a new private file. Replace the Secret's `viewer-token`, restart
 the connector Deployment, repeat the query checks, then revoke the old token.
 Move the alert's date in `kubernetes/apps/prometheus/prometheus-rules.yml`
-and its test in the same PR. To withdraw access, revoke the group
-keys and remove the group and server in MCPHub.
+and its test in the same PR.
 
-To retire the connector, also suspend its Flux Kustomization and scale the
-Deployment to zero. Remove its exact HTTPRoute path and the
+To withdraw one harness's access, revoke its key in MCPHub. The group, its
+keys and its route also serve the Kubernetes connector, so remove those only
+when retiring both.
+
+To retire this connector, remove its entry from
+`scripts/mcphub-register-homelab.py`, then the `grafana` server from the
+group and from MCPHub. Suspend its Flux Kustomization and scale the
+Deployment to zero. Remove the `GrafanaMcpTokenExpiring` alert and the
 `mcphub-to-grafana-mcp` and `grafana-mcp-to-grafana` network policies from
 Git. Flux does not prune here, so once the `mcphub` and `grafana`
 Kustomizations have applied that revision, delete what is left:
