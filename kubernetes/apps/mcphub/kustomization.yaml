@@ -11,5 +11,3 @@ configMapGenerator:
   - name: mcphub-config
     files:
       - settings.json
-      - bootstrap.cjs
-      - toy-mcp.cjs
