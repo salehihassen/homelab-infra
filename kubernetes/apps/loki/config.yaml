@@ -8,6 +8,8 @@ server:
   http_listen_port: 3100
   grpc_listen_port: 9095
   graceful_shutdown_timeout: 60s
+  # Queries over old data read from B2 and can outlast the 30s default.
+  http_server_write_timeout: 2m
 
 common:
   path_prefix: /var/lib/loki

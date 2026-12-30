@@ -55,6 +55,11 @@ htpasswd_line logshipper loki_writer_password | kubectl --context private-home -
   create secret generic loki-writers --from-file=.htpasswd=/dev/stdin
 ```
 
+`grafana/grafana-runtime` holds `admin-password`, `encryption-key`,
+`db-password` and `db-ca`. The database password must match
+`postgres/grafana-db-password`, and the encryption key has to stay the same for
+Grafana to read its stored credentials.
+
 `grafana/grafana-ping-me` holds `bot-token`, `channel-id` and `user-id` for
 Discord alerts.
 
@@ -70,21 +75,88 @@ Discord alerts.
 3. Create the `prometheus` namespace and the Secrets above.
 4. After Flux applies everything, add DNS records for `loki`, `metrics` and
    `grafana` as in [gateway.md](gateway.md#adding-a-site), only for ingress
-   nodes that are up. server-2 already pushes to `loki`, so its record moves it.
-5. In server-1's `/opt/observability/.env`, set the three `CLUSTER_*_URL` values.
-   Stop Compose Grafana first, or its alerts fire for metrics that have moved.
-   Then recreate only `alloy`.
-6. Recreate server-2's `alloy` to pick up its retry setting.
-7. Set `LOKI_URL`, `LOKI_USERNAME` and `LOKI_PASSWORD_FILE` in the Langfuse cost
+   nodes that are up.
+5. In server-1's `/opt/observability/.env`, set the three `CLUSTER_*_URL` values and
+   recreate `alloy`.
+6. Set `LOKI_URL`, `LOKI_USERNAME` and `LOKI_PASSWORD_FILE` in the Langfuse cost
    sync's settings.
-8. Import the Compose Loki and Prometheus history and compare it with the
-   source before stopping them. Keep their data directories.
-9. Flux doesn't prune, so delete the old bridge policy:
-   `kubectl -n grafana delete networkpolicy grafana-to-compose-read-bridge`.
+
+## Object storage inputs
+
+Use a dedicated private Backblaze B2 bucket and a dedicated app key scoped
+to that bucket. The bucket must be reachable when server-1 is down. Give
+the key listing, read, write and delete permissions. Configure the bucket lifecycle to remove hidden
+versions with `daysFromHidingToDeleting` (for example, 1 day) and leave
+`daysFromUploadingToHiding` unset so Loki controls when live objects expire.
+With three writers, storage can approach three times the
+ingested volume if chunks do not deduplicate. Keep the full log payloads and all credentials private.
+
+Apply the Loki namespace. Create Secret `loki/loki-object-storage` from
+protected files with these keys:
+
+| Key | Value |
+| --- | --- |
+| `LOKI_S3_ENDPOINT` | B2 S3 HTTPS endpoint |
+| `LOKI_S3_REGION` | Region from that endpoint |
+| `LOKI_S3_BUCKET` | Dedicated log bucket name |
+| `LOKI_S3_ACCESS_KEY_ID` | Application key ID |
+| `LOKI_S3_SECRET_ACCESS_KEY` | Application key |
+
+## PostgreSQL trust rotation
+
+CNPG's generated CA currently has a 90-day lifetime and renews before expiry.
+Grafana's copy does not renew by itself. An expired copy can make both Pods
+lose database access. Use a trusted operator task scheduled daily from a host
+that can reach private-home during a server-1 outage. Keep the operator
+credentials outside the Grafana Pods. Schedule the following helper. It
+compares the public `ca.crt` with the runtime copy, updates only that key when
+it changes, and uses its digest to roll the Deployment once per CA. Wire the
+task's failure result to operator alerting. It fails on fewer than seven days
+remaining in the source certificate or if the rollout does not become Ready.
+
+```bash
+python3 scripts/refresh-grafana-db-ca.py
+```
+
+Check the copied certificate separately while troubleshooting:
+
+```bash
+kubectl --context private-home -n grafana get secret grafana-runtime \
+  -o jsonpath='{.data.db-ca}' | base64 -d | openssl x509 -noout -checkend 604800 -enddate
+```
+
+Copy only `ca.crt`. The CNPG CA Secret also holds the signing key and must
+stay inaccessible to Grafana's runtime identity.
+
+## Loki storage and restarts
+
+Routine restarts replay the local WAL. Before a planned scale-down, stop
+incoming writes and use per-Pod loopback forwards to call
+`POST /ingester/shutdown?flush=true&terminate=false&delete_ring_tokens=false`.
+Confirm the flush completes and the latest accepted entries can be queried
+from object storage before stopping the final replica. If B2 is unavailable,
+retain the WAL and defer any action that would discard it.
+
+If a node is permanently lost, fence it before force-deleting its stuck Pod.
+For a disk replacement on the same node, preserve the bound claim and
+restore its local mount before allowing the Pod back. For a node replacement,
+confirm the other replicas and bucket hold the required data, then replace
+the failed ordinal's PVC and provide a new local PV on its replacement node.
+The old Retain PV becomes Released and keeps the old claim UID. Preserve it
+for recovery. Reusing it requires a separate verification of the underlying
+volume and explicit removal or replacement of its old claim reference.
+Never assign the same placement label to two nodes. Verify the new claim
+binds to the replacement storage before accepting traffic.
 
 ## If a node is lost
 
-- **server-1 or server-5:** see [loki-migration.md](loki-migration.md#rehearsal-and-follow-up)
-  for replacing a Loki replica's storage.
-- **NAS:** metrics stop until it returns, and Loki runs on two replicas. The
-  collectors queue metrics meanwhile.
+Loki keeps working with two of its three replicas. Prometheus runs only on the
+NAS: while that is down, metrics stop and the collectors queue them. Grafana
+runs on the other node.
+
+## The Compose stack this replaced
+
+server-1 ran Loki, Grafana and Prometheus in Compose until 2026-12-30. Their
+history was imported here. Imported log lines carry the label `origin="compose"`.
+The final archives are on the NAS, and the old data directories remain under
+`/opt/observability/data` until the owner removes them.

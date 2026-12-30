@@ -21,14 +21,6 @@
           "values": "1000+0x40"
         },
         {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
-          "values": "1000+0x40"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "1000+0x40"
-        },
-        {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/var/lib/alloy/data\"}",
           "values": "1000+0x40"
         },
@@ -360,18 +352,6 @@
       "interval": "15s",
       "input_series": [
         {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "1000+0x40"
-        },
-        {
-          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "100+0x40"
-        },
-        {
-          "series": "node_filesystem_readonly{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "1+0x40"
-        },
-        {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/var/lib/alloy/data\"}",
           "values": "1000+0x40"
         },
@@ -407,7 +387,7 @@
       "interval": "15s",
       "input_series": [
         {
-          "series": "node_filesystem_device_error{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
+          "series": "node_filesystem_device_error{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/clickhouse\"}",
           "values": "1+0x40"
         }
       ],
@@ -421,7 +401,7 @@
                 "alertname": "TelemetryFilesystemReadError",
                 "stack": "ai-observability",
                 "severity": "critical",
-                "mountpoint": "/telemetry-disks/loki"
+                "mountpoint": "/telemetry-disks/clickhouse"
               },
               "exp_annotations": {
                 "summary": "Telemetry filesystem statistics cannot be read"
@@ -447,7 +427,7 @@
                 "severity": "critical"
               },
               "exp_annotations": {
-                "summary": "One or more of the seven monitored disk mounts is not reporting"
+                "summary": "One or more of the five monitored disk mounts is not reporting"
               }
             }
           ]
@@ -819,7 +799,7 @@
                 "severity": "critical"
               },
               "exp_annotations": {
-                "summary": "One or more of the seven monitored disk mounts is not reporting"
+                "summary": "One or more of the five monitored disk mounts is not reporting"
               }
             }
           ]
@@ -897,14 +877,6 @@
         },
         {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/redis\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/prometheus\"}",
           "values": "1000+0x160"
         },
         {
@@ -1003,14 +975,6 @@
         },
         {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/redis\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/prometheus\"}",
           "values": "1000+0x160"
         },
         {
