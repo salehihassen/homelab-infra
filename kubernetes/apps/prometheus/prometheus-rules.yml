@@ -165,3 +165,13 @@ groups:
           severity: critical
         annotations:
           summary: The cluster's log collector is unavailable
+      - alert: GrafanaMcpTokenExpiring
+        # Grafana exports no token expiry, so this date is kept by hand: three
+        # weeks before the token expires on 2027-12-30. Move it with every
+        # rotation (docs/kubernetes/grafana-mcp.md).
+        expr: vector(time()) >= 1828310400  # 2027-12-09T00:00:00Z
+        labels:
+          stack: ai-observability
+          severity: warning
+        annotations:
+          summary: The Grafana MCP token expires on 2027-12-30; rotate it before then

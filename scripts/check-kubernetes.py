@@ -369,6 +369,25 @@ def check_infrastructure_images(path):
         check(DIGEST.search(image), f"{path} {where}: pin {image} by digest")
 
 
+def check_kubernetes_mcp(docs):
+    """AI harnesses read the cluster through this Pod, so its role must stay read-only."""
+    where = "Kubernetes MCP"
+    for role in of_kind(docs, "ClusterRole") + of_kind(docs, "Role"):
+        for rule in role["rules"]:
+            resources = set(rule.get("resources", []))
+            check(set(rule["verbs"]) <= {"get", "list"} and "nonResourceURLs" not in rule,
+                  f"{where}: allow only get and list")
+            check("*" not in resources | set(rule.get("apiGroups", [])), f"{where}: name every kind, no wildcards")
+            check(not resources & {"secrets", "configmaps", "virtualmachines", "virtualmachineinstances"}
+                  and not any("/" in r for r in resources),
+                  f"{where}: no Secrets, ConfigMaps, VMs or subresources such as pods/exec")
+    bindings = of_kind(docs, "ClusterRoleBinding") + of_kind(docs, "RoleBinding")
+    check([b["roleRef"]["name"] for b in bindings] == ["kubernetes-mcp"], f"{where}: bind only its own role")
+    # Every other Pod rule applies; only the API token is needed here.
+    for doc in of_kind(docs, "Deployment"):
+        check_pod(where, pod_spec(doc) | {"automountServiceAccountToken": False}, long_running=True)
+
+
 def check_twenty():
     docs = render("kubernetes/apps/twenty")
     workloads = of_kind(docs, "Deployment") + of_kind(docs, "StatefulSet")
@@ -476,6 +495,7 @@ def main():
     for path in ("kubernetes/databases/postgres", "kubernetes/databases/private-home-postgres"):
         check_postgres(path)
     check_twenty()
+    check_kubernetes_mcp(render("kubernetes/infrastructure/kubernetes-mcp"))
     for path in folders("kubernetes/infrastructure"):
         check_infrastructure_images(path)
     for entry in sorted((ROOT / "kubernetes").rglob("kustomization.yaml")):

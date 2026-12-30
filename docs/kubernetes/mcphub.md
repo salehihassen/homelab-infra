@@ -178,7 +178,8 @@ The loopback procedure above is for troubleshooting.
 The HTTPRoute admits only those exact paths, their legacy SSE counterparts
 and `/admin/messages` for SSE follow-up POSTs. The root, management API and
 dashboard are intentionally unavailable. Adding another group requires
-reviewing its tool permissions and extending the route. Pod egress permits only cluster DNS and PostgreSQL. Only the Envoy proxies may connect to the Pod on TCP 3000.
+reviewing its tool permissions and extending the route. Pod egress permits only cluster DNS, PostgreSQL and the
+[Grafana](grafana-mcp.md) and [Kubernetes](kubernetes-mcp.md) connectors. Only the Envoy proxies may connect to the Pod on TCP 3000.
 
 Follow [Adding a site](gateway.md#adding-a-site) to restore site-specific
 A and AAAA records for both ingress nodes. The wildcard points to server-1.
