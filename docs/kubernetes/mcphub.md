@@ -201,7 +201,16 @@ Docker network with the real encryption key: compare each key's tools before
 and after, start the old image on the upgraded database to prove rollback,
 and delete the copy. Going from 1.3.15 to 1.4.4 only adds columns and indexes
 and makes one column optional, and 1.3.15 still runs on the result. To roll
-back, revert the image and startup command together.
+back, revert only the image. Keep the current startup command, seed and
+volumes, which 1.3.15 also accepts. 1.3.15 may drop the columns 1.4.4 added, which
+nothing uses while the OAuth server and marketplace stay off.
+
+An existing database keeps the toy server from before 1.4.4, whose script is
+gone, so `/health` reports it as failed. Once, right after that upgrade,
+delete the `toy-read` and `toy-write` keys, then both groups, then the `toy`
+server through the management API. Check that `/health` recovers, then remove
+`reader-token` and `writer-token` from the `mcphub-bootstrap` Secret and from
+`/opt/mcphub/credentials`.
 
 Pause Flux before manual maintenance. Suspending alone does not stop a running
 Deployment. To stop the pilot, suspend its Flux Kustomization and scale only

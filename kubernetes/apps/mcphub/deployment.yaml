@@ -36,8 +36,16 @@ spec:
           args:
             - |
               umask 077
-              # MCPHub starts with a malformed key, then cannot decrypt credentials.
-              [ "$(printf %s "$MCPHUB_CREDENTIAL_ENCRYPTION_KEY" | base64 -d | wc -c)" -eq 32 ]
+              # MCPHub would start with a malformed key and fail later, and would
+              # log a generated password in place of an empty one.
+              node -e '
+                const { MCPHUB_CREDENTIAL_ENCRYPTION_KEY: key = "", ADMIN_PASSWORD: password = "", JWT_SECRET: jwt = "" } = process.env;
+                const raw = Buffer.from(key, "base64");
+                if (raw.length !== 32 || raw.toString("base64") !== key ||
+                    password.trim().length < 32 || jwt.trim().length < 32 || password === jwt) {
+                  console.error("Supply a base64 32-byte encryption key and two distinct secrets of 32+ characters");
+                  process.exit(1);
+                }'
               cp /etc/mcphub/settings.json /app/data/mcp_settings.json
               exec node dist/index.js
           env:

@@ -106,6 +106,15 @@ with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
              'read -r PGPASSWORD; export PGPASSWORD; exec psql -h postgres -U mcphub -d postgres -c "SELECT 1"'],
             input=password + "\n", text=True, capture_output=True)
         assert denied.returncode and "pg_hba.conf rejects" in denied.stderr
+        # Malformed credentials must stop startup before MCPHub runs.
+        for variable, value in (("MCPHUB_CREDENTIAL_ENCRYPTION_KEY", env["MCPHUB_CREDENTIAL_ENCRYPTION_KEY"] + "\n"),
+                                ("MCPHUB_CREDENTIAL_ENCRYPTION_KEY", env["MCPHUB_CREDENTIAL_ENCRYPTION_KEY"][:-1]),
+                                ("ADMIN_PASSWORD", ""), ("JWT_SECRET", env["ADMIN_PASSWORD"])):
+            refused = subprocess.run(
+                ["docker", "run", "--rm", "--network", "none", "--env-file", str(envfile),
+                 "--env", f"{variable}={value}", "--entrypoint", container["command"][0], container["image"],
+                 *container["command"][1:], *container["args"]], text=True, capture_output=True, timeout=60)
+            assert refused.returncode and "Supply a base64" in refused.stderr, f"Malformed {variable} was accepted"
         for phase in ("exercise", "replacement", "revoked"):
             args = ["run", "--detach", "--name", name, "--network", name,
                     "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -132,6 +141,8 @@ with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
                     "username": "admin", "password": env["ADMIN_PASSWORD"]})["token"]
                 settings = api("GET", "/api/settings")["data"]["systemConfig"]
                 assert settings["activityLog"]["storeToolPayload"] is False
+                assert settings["oauthServer"]["enabled"] is False
+                assert settings["auth"]["allowRegistration"] is False
                 add_toy()
             # The script has a bounded readiness wait and uses loopback inside
             # the same container. Only the disposable database is reachable.
