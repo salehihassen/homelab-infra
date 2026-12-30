@@ -1,8 +1,7 @@
-# Loki + Grafana + Alloy + Prometheus. Grafana (GRAFANA_DOMAIN) reads Loki and
-# Prometheus over the stack network; remote hosts push logs through the
-# authenticated LOKI_DOMAIN Caddy site and agent telemetry (OTLP) through
-# OTEL_DOMAIN. Alloy forwards agent traces to Langfuse over its network.
-# Configuration files are tracked here; data stays in /opt/observability/data.
+# Alloy, server-1's collector. It sends Docker logs, agent telemetry (OTLP) and
+# host checks to Loki and Prometheus in the private-home cluster
+# (docs/kubernetes/observability.md), and agent traces to Langfuse. Remote
+# agents push through the authenticated OTEL_DOMAIN Caddy site.
 x-stack:
   requires: [langfuse]
 
@@ -13,64 +12,6 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
-  loki:
-    container_name: loki
-    image: grafana/loki:3.7.7@sha256:d70e4659623f3e109af669cae76fe2a5dd5be54e2298fe8aed380d982fbc2500
-    command: ["-config.file=/etc/loki/config.yaml"]
-    restart: unless-stopped
-    ports:
-      # Localhost only. External writers use the authenticated, push-only
-      # LOKI_DOMAIN Caddy site; see README.
-      - "127.0.0.1:3100:3100"
-    volumes:
-      - ./loki-config.yaml:/etc/loki/config.yaml:ro
-      - /opt/observability/data/loki:/loki
-    networks: [observability]
-    logging: *default-logging
-    mem_limit: 1g
-
-  grafana:
-    container_name: grafana
-    image: grafana/grafana:13.2.2@sha256:ac461fb352abc50da10a51c7d02462e9c05488f11f53f14b3ad79a8145f638a0
-    restart: unless-stopped
-    depends_on: [loki, prometheus]
-    # Loads the Ping Me Discord settings for alert delivery, then runs the
-    # image's /run.sh; see grafana/ping-me-entrypoint.sh.
-    entrypoint: ["/bin/sh", "/etc/grafana/ping-me-entrypoint.sh"]
-    # Read access to the root:ai-agents 0640 Ping Me config.
-    group_add:
-      - "${AI_AGENTS_GID:?Set AI_AGENTS_GID in /opt/observability/.env}"
-    ports:
-      - "127.0.0.1:13000:3000"
-    environment:
-      # Alert messages link back here.
-      GF_SERVER_ROOT_URL: https://${GRAFANA_DOMAIN:?Set GRAFANA_DOMAIN in observability/routing.env}
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_ANALYTICS_REPORTING_ENABLED: "false"
-      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
-      # Per-process Go soft target, not the container cap. Leave headroom for
-      # datasource subprocesses, mmap/native memory and dashboard asset serving.
-      GOMEMLIMIT: 256MiB
-    secrets:
-      - grafana_admin_password
-      - ping_me_config
-    volumes:
-      - ./grafana/ping-me-entrypoint.sh:/etc/grafana/ping-me-entrypoint.sh:ro
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - /opt/observability/data/grafana:/var/lib/grafana
-    networks: [observability]
-    logging: *default-logging
-    # Repeated Agents page loads exhausted the former 512 MiB cgroup limit.
-    mem_limit: 1g
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-
   alloy:
     container_name: alloy
     image: grafana/alloy:v1.19.2@sha256:b8ec653c44235fbe910879145dac3597d66b0aaecf60bcbbe82580767771a839
@@ -102,8 +43,6 @@ services:
       - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
       - /opt/observability/data/alloy:/var/lib/alloy/data
       # Narrow read-only mounts for filesystem free-space checks, not backups.
-      - /opt/observability/data/loki:/telemetry-disks/loki:ro
-      - /opt/observability/data/prometheus:/telemetry-disks/prometheus:ro
       - /opt/clickhouse/data/langfuse:/telemetry-disks/clickhouse:ro
       - /opt/minio/data/langfuse:/telemetry-disks/minio:ro
       - /opt/redis/data/langfuse:/telemetry-disks/redis:ro
@@ -115,37 +54,6 @@ services:
     logging: *default-logging
     mem_limit: 512m
 
-  prometheus:
-    container_name: prometheus
-    image: prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e
-    command:
-      - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=90d
-      - --web.enable-otlp-receiver
-      # Alloy's embedded health/filesystem exporters write over the private network.
-      - --web.enable-remote-write-receiver
-      # Agents send delta-temporality metrics; store them as cumulative.
-      - --enable-feature=otlp-deltatocumulative
-    restart: unless-stopped
-    user: "1000:1000"
-    # Private Caddy read bridge. No LAN or Tailscale listener here.
-    ports:
-      - "127.0.0.1:19090:9090"
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus-rules.yml:/etc/prometheus/prometheus-rules.yml:ro
-      - /opt/observability/data/prometheus:/prometheus
-    networks: [observability]
-    logging: *default-logging
-    mem_limit: 512m
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-
 networks:
   observability:
     ipam:
@@ -153,8 +61,6 @@ networks:
         - subnet: ${OBSERVABILITY_SUBNET:?Set OBSERVABILITY_SUBNET in observability/.env}
 
 secrets:
-  grafana_admin_password:
-    file: /opt/observability/secrets/grafana_admin_password
   # Langfuse project keys, written without a trailing newline.
   langfuse_public_key:
     file: /opt/observability/secrets/langfuse_public_key
@@ -165,7 +71,3 @@ secrets:
     file: /opt/observability/secrets/loki_writer_password
   metrics_writer_password:
     file: /opt/observability/secrets/metrics_writer_password
-  # Personal Ping Me bot token, channel ID and user ID, shared with agent pings
-  # and kept outside the stack in the host's AI agent credentials directory.
-  ping_me_config:
-    file: /etc/ai-agent/credentials/personal-ping-me.json

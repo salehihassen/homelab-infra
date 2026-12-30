@@ -16,7 +16,7 @@ replaces the host's Compose plugin; ordinary `docker compose up` keeps using
 your installed version. The pin makes example-only rendering reproducible and
 avoids older versions reading private env files despite `--no-env-resolution`.
 The Caddy check enforces
-tailnet-only proxy listeners, Loki's authenticated push-only boundary, and the
+tailnet-only proxy listeners, the authenticated push-only boundary for agent telemetry, and the
 CPA management denial. Gitleaks runs in CI and in the Git hooks. Enable the
 hooks once per clone with `git config core.hooksPath .githooks`:
 

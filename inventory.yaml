@@ -107,10 +107,10 @@ stacks:
       backup: secrets only; certificates are reissued
       exposure: [tailnet, lan]   # the two Open WebUI redirects listen on all interfaces
     observability:
-      services: [loki, grafana, alloy, prometheus]
-      urls: [GRAFANA_DOMAIN, LOKI_DOMAIN, OTEL_DOMAIN]
+      services: [alloy]
+      urls: [OTEL_DOMAIN]
       data: [/opt/observability]
-      backup: Grafana state + secrets + OTLP writer accounts; logs and metrics excluded
+      backup: secrets + OTLP writer accounts + the retired Grafana's state
       exposure: [tailnet, loopback]
     langfuse:
       services: [langfuse-web, langfuse-worker, clickhouse, redis, minio]

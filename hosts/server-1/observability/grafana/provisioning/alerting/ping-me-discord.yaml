@@ -1,7 +1,7 @@
 # Alert delivery to the owner's Discord through the Personal Ping Me bot,
 # shared with agent pings. Grafana posts directly to Discord's REST API as the
 # bot; no relay service or LLM is involved. ${PING_ME_*} values come from the
-# host's Ping Me config via grafana/ping-me-entrypoint.sh. Grafana expands them
+# grafana/grafana-ping-me Secret in the cluster. Grafana expands them
 # in contact point settings but not in templates, so the user mention reaches
 # the template through the payload's vars. Grafana turns an all-digit value
 # into a number there, so the var carries the whole <@ID> mention.

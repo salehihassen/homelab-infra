@@ -21,14 +21,6 @@
           "values": "1000+0x40"
         },
         {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
-          "values": "1000+0x40"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "1000+0x40"
-        },
-        {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/var/lib/alloy/data\"}",
           "values": "1000+0x40"
         },
@@ -360,24 +352,24 @@
       "interval": "15s",
       "input_series": [
         {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "1000+0x40"
-        },
-        {
-          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "100+0x40"
-        },
-        {
-          "series": "node_filesystem_readonly{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/prometheus\"}",
-          "values": "1+0x40"
-        },
-        {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/var/lib/alloy/data\"}",
           "values": "1000+0x40"
         },
         {
           "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/var/lib/alloy/data\"}",
           "values": "100+0x40"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/clickhouse\"}",
+          "values": "1000+0x40"
+        },
+        {
+          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/clickhouse\"}",
+          "values": "100+0x40"
+        },
+        {
+          "series": "node_filesystem_readonly{stack=\"ai-observability\",host=\"server\",device=\"/dev/telemetry-lv\",mountpoint=\"/telemetry-disks/clickhouse\"}",
+          "values": "1+0x40"
         }
       ],
       "alert_rule_test": [
@@ -407,7 +399,7 @@
       "interval": "15s",
       "input_series": [
         {
-          "series": "node_filesystem_device_error{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
+          "series": "node_filesystem_device_error{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/clickhouse\"}",
           "values": "1+0x40"
         }
       ],
@@ -421,7 +413,7 @@
                 "alertname": "TelemetryFilesystemReadError",
                 "stack": "ai-observability",
                 "severity": "critical",
-                "mountpoint": "/telemetry-disks/loki"
+                "mountpoint": "/telemetry-disks/clickhouse"
               },
               "exp_annotations": {
                 "summary": "Telemetry filesystem statistics cannot be read"
@@ -447,7 +439,7 @@
                 "severity": "critical"
               },
               "exp_annotations": {
-                "summary": "One or more of the seven monitored disk mounts is not reporting"
+                "summary": "One or more of the five monitored disk mounts is not reporting"
               }
             }
           ]
@@ -797,14 +789,6 @@
         {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m4\"}",
           "values": "1000+0x20"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m5\"}",
-          "values": "1000+0x20"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m6\"}",
-          "values": "1000+0x20"
         }
       ],
       "alert_rule_test": [
@@ -819,7 +803,7 @@
                 "severity": "critical"
               },
               "exp_annotations": {
-                "summary": "One or more of the seven monitored disk mounts is not reporting"
+                "summary": "One or more of the five monitored disk mounts is not reporting"
               }
             }
           ]
@@ -897,14 +881,6 @@
         },
         {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/redis\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/prometheus\"}",
           "values": "1000+0x160"
         },
         {
@@ -1003,14 +979,6 @@
         },
         {
           "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/redis\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/loki\"}",
-          "values": "1000+0x160"
-        },
-        {
-          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/telemetry-disks/prometheus\"}",
           "values": "1000+0x160"
         },
         {
@@ -1291,6 +1259,87 @@
               }
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "four of five disks report",
+      "interval": "15s",
+      "input_series": [
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m0\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m1\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m2\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/root-lv\",mountpoint=\"/telemetry-disks/root\"}",
+          "values": "499289948160+0x20"
+        },
+        {
+          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/root-lv\",mountpoint=\"/telemetry-disks/root\"}",
+          "values": "499289948160+0x20"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "3m",
+          "alertname": "TelemetryDiskMetricsMissing",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "alertname": "TelemetryDiskMetricsMissing",
+                "stack": "ai-observability",
+                "severity": "critical"
+              },
+              "exp_annotations": {
+                "summary": "One or more of the five monitored disk mounts is not reporting"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "all five disks report",
+      "interval": "15s",
+      "input_series": [
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m0\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m1\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m2\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",mountpoint=\"/m3\"}",
+          "values": "1000+0x20"
+        },
+        {
+          "series": "node_filesystem_size_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/root-lv\",mountpoint=\"/telemetry-disks/root\"}",
+          "values": "499289948160+0x20"
+        },
+        {
+          "series": "node_filesystem_avail_bytes{stack=\"ai-observability\",host=\"server\",device=\"/dev/root-lv\",mountpoint=\"/telemetry-disks/root\"}",
+          "values": "499289948160+0x20"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "3m",
+          "alertname": "TelemetryDiskMetricsMissing",
+          "exp_alerts": []
         }
       ]
     }

@@ -4,12 +4,13 @@ paths:
   - /opt/observability/.env
   - /opt/observability/secrets
   - /opt/observability/otel-writers
+  # Retired Grafana, kept until the owner removes it.
   - /opt/observability/data/grafana
   - /opt/observability/warning-diagnosis-2026-09-24.md
 exclude:
-  /opt/observability/data/loki: 14-day log retention; logs are not restored
+  /opt/observability/data/loki: retired Loki; its history was imported into the cluster and archived on the NAS
   /opt/observability/data/alloy: read positions and OTLP send queue excluded; Docker logs may replay, accepted agent telemetry may be lost
-  /opt/observability/data/prometheus: agent metrics; 90-day telemetry, not restored
+  /opt/observability/data/prometheus: retired Prometheus; its history was imported into the cluster and archived on the NAS
   /opt/observability/loki-data.ext4: Loki volume image; same data as data/loki
 sqlite:
   - /opt/observability/data/grafana/grafana.db

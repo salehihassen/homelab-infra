@@ -417,7 +417,7 @@ def check_twenty():
 # Kustomization in cluster roots, and in folders whose Flux Kustomization
 # sets postBuild (names and addresses only).
 CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}", "${DOCKER_HUB_REGISTRY}")
-ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${POSTGRES_BACKUP_BUCKET}", "${POSTGRES_BACKUP_ENDPOINT}", "${GRAFANA_BRIDGE_CIDR}",
+ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${POSTGRES_BACKUP_BUCKET}", "${POSTGRES_BACKUP_ENDPOINT}",
                     "${COMPOSE_HOST_ADDRESS}", "${POLICY_PROXY_DOMAIN}")
 
 

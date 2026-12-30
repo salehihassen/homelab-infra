@@ -105,7 +105,6 @@ environment = json.loads(result.stdout)["services"]["caddy"]["environment"]
 assert all("\n" not in value for value in environment.values())
 Path(sys.argv[2]).write_text("".join(f"{key}={value}\n" for key, value in environment.items()))
 PY
-  # The real basic_auth hash lives in observability/routing.env; use a throwaway.
   ci_password_hash="$(docker run --rm --network none --read-only --entrypoint caddy \
     services-caddy-ci hash-password --plaintext ci-placeholder | base64 -w0)"
   # OTLP writer accounts are untracked files on the host; use a throwaway one.
@@ -119,8 +118,6 @@ PY
       --env-file "$ci_secrets/caddy.env" \
       --env ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory \
       --env "CADDY_BIND_ADDRESSES=100.64.0.10 [fd7a:115c:a1e0::10]" \
-      --env "LOKI_WRITER_PASSWORD_HASH=$ci_password_hash" \
-      --env "OBSERVABILITY_READ_PASSWORD_HASH=$ci_password_hash" \
       "${ci_routing_overrides[@]}" \
       --mount "type=bind,src=$host_dir/caddy/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
       --mount "type=bind,src=$host_dir/caddy/render-sites.sh,dst=/etc/caddy/render-sites.sh,readonly" \
@@ -133,9 +130,6 @@ PY
   }
   ci_caddy validate
   ci_caddy adapt | python3 scripts/check-routing.py
-  ci_routing_overrides=(--env OBSERVABILITY_READ_DOMAIN= --env OBSERVABILITY_READ_PASSWORD_HASH=)
-  ci_caddy validate
-  ci_caddy adapt | python3 scripts/check-routing.py --absent-domain OBSERVABILITY_READ_DOMAIN
   # Missing app routing variables must omit that site while keeping ingress valid.
   # Caddy and the host identity route must also validate without AI gateway routes.
   ci_routing_overrides=(--env CPA_DOMAIN=)
@@ -173,36 +167,30 @@ validate_alloy() {
   python3 scripts/test-harness-normalization.py --image "$(service_image alloy)"
 }
 
+# The image an app in the private-home cluster runs.
+cluster_image() {
+  sed -n 's/^ *image: //p' "$repo_root/kubernetes/apps/$1/workload.yaml" | head -n 1
+}
+
 validate_prometheus() {
-  local prometheus_image
-  prometheus_image="$(service_image prometheus)"
-  local -a prometheus_mounts=(
-    --mount "type=bind,src=$host_dir/observability/prometheus.yml,dst=/etc/prometheus/prometheus.yml,readonly"
-    --mount "type=bind,src=$host_dir/observability/prometheus-rules.yml,dst=/etc/prometheus/prometheus-rules.yml,readonly"
-    --mount "type=bind,src=$host_dir/observability/prometheus-rules.test.yml,dst=/etc/prometheus/prometheus-rules.test.yml,readonly"
-  )
-  docker run --rm --network none --read-only \
-    "${prometheus_mounts[@]}" \
-    --entrypoint promtool "$prometheus_image" check config /etc/prometheus/prometheus.yml
-  docker run --rm --network none --read-only \
-    "${prometheus_mounts[@]}" \
+  local image mount
+  image="$(cluster_image prometheus)"
+  mount="type=bind,src=$repo_root/kubernetes/apps/prometheus,dst=/etc/prometheus,readonly"
+  docker run --rm --network none --read-only --mount "$mount" \
+    --entrypoint promtool "$image" check config /etc/prometheus/prometheus.yml
+  docker run --rm --network none --read-only --mount "$mount" \
     --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-    --workdir /etc/prometheus --entrypoint promtool "$prometheus_image" \
-    test rules prometheus-rules.test.yml
-  # The private-home cluster's Prometheus, with the same image.
-  local cluster_mount="type=bind,src=$repo_root/kubernetes/apps/prometheus,dst=/etc/prometheus,readonly"
-  docker run --rm --network none --read-only --mount "$cluster_mount" \
-    --entrypoint promtool "$prometheus_image" check config /etc/prometheus/prometheus.yml
-  docker run --rm --network none --read-only --mount "$cluster_mount" \
-    --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-    --workdir /etc/prometheus --entrypoint promtool "$prometheus_image" \
+    --workdir /etc/prometheus --entrypoint promtool "$image" \
     test rules prometheus-rules.test.yml
 }
 
 validate_loki() {
   docker run --rm --network none --read-only \
-    --mount "type=bind,src=$host_dir/observability/loki-config.yaml,dst=/etc/loki/config.yaml,readonly" \
-    "$(service_image loki)" -verify-config=true -config.file=/etc/loki/config.yaml
+    --env POD_IP=127.0.0.1 --env LOKI_S3_ENDPOINT=https://s3.example.com \
+    --env LOKI_S3_REGION=example --env LOKI_S3_BUCKET=example \
+    --env LOKI_S3_ACCESS_KEY_ID=example --env LOKI_S3_SECRET_ACCESS_KEY=example \
+    --mount "type=bind,src=$repo_root/kubernetes/apps/loki/config.yaml,dst=/etc/loki/config.yaml,readonly" \
+    "$(cluster_image loki)" -verify-config=true -config.expand-env=true -config.file=/etc/loki/config.yaml
 }
 
 validate_private() {

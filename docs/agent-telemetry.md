@@ -9,14 +9,14 @@ responses, tokens and cost.
 agents on any tailnet machine ─HTTPS─► Caddy  OTEL_DOMAIN
     one Basic-auth account per machine; only /v1/traces, /v1/logs, /v1/metrics
         └► Alloy (127.0.0.1:4318): redact secrets → map for Langfuse → batch → on-disk queue
-              ├ logs    → Loki        every agent event, full content    (14 days)
+              ├ logs    → Loki        every agent event, full content    (90 days)
               ├ metrics → Prometheus  tokens, cost, sessions, durations  (90 days)
               └ traces  → Langfuse    session and tool-call trees        (LANGFUSE_DOMAIN)
 agent session files ─► /opt/agent-archive/<machine>/ on the collector host (nightly backup)
 ```
 
 The configuration lives in `hosts/server-1/observability/` (Alloy pipeline,
-Caddy site, Prometheus) and `hosts/server-1/langfuse/`. The Docker log pipeline
+Caddy site) and `hosts/server-1/langfuse/`. The Docker log pipeline
 in Alloy is separate and unaffected.
 
 ## Where to look
@@ -293,7 +293,7 @@ and `pi -p "..."`, and look for its session in Langfuse.
 
 ## Operations
 
-- **Retention:** Loki 14 days, Prometheus 90 days. Langfuse keeps traces until
+- **Retention:** Loki and Prometheus 90 days. Langfuse keeps traces until
   cleanup is explicitly configured; the desired 90-day trace policy is not
   enforced. Built-in self-hosted retention requires Enterprise; see
   `hosts/server-1/langfuse/README.md` for the pending choice.
@@ -307,9 +307,8 @@ and `pi -p "..."`, and look for its session in Langfuse.
 - **Monitoring:** Grafana's **Telemetry health** dashboard shows dependency
   readiness, exporter queues, disk space and alerts. Prometheus evaluates the
   control-plane rules; Grafana bridges firing alerts and delivers them to
-  the owner's Discord (see the stack README's Alert delivery). An independent host
-  must monitor collector-host availability; same-host alerts cannot report
-  total host loss. See `hosts/server-1/observability/README.md`.
+  the owner's Discord (see `docs/kubernetes/observability.md`). An independent host
+  must monitor the cluster itself; its own alerts cannot report its loss. See `hosts/server-1/observability/README.md`.
 - **Backups:** writer accounts (`/opt/observability/otel-writers`), Langfuse
   settings and its Postgres database, and `/opt/agent-archive` are backed up.
   Loki, Prometheus, ClickHouse, MinIO, Redis and the Alloy queue are not. Backup

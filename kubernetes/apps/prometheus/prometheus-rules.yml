@@ -125,13 +125,13 @@ groups:
           summary: Telemetry filesystem statistics cannot be read
       - alert: TelemetryDiskMetricsMissing
         # max() keeps one alert: absent() would add a mountpoint label.
-        expr: max(count(node_filesystem_size_bytes{stack="ai-observability"}) < 7 or absent(node_filesystem_size_bytes{stack="ai-observability"}) or absent(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}))
+        expr: max(count(node_filesystem_size_bytes{stack="ai-observability"}) < 5 or absent(node_filesystem_size_bytes{stack="ai-observability"}) or absent(node_filesystem_avail_bytes{stack="ai-observability",mountpoint="/telemetry-disks/root"}))
         for: 2m
         labels:
           stack: ai-observability
           severity: critical
         annotations:
-          summary: One or more of the seven monitored disk mounts is not reporting
+          summary: One or more of the five monitored disk mounts is not reporting
       - alert: TelemetryDependencyMetricsMissing
         expr: count(probe_success{stack="ai-observability"}) < 7 or absent(probe_success{stack="ai-observability"})
         for: 2m

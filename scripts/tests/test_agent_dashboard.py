@@ -49,6 +49,12 @@ class AgentDashboardTests(unittest.TestCase):
                                     display_name = prop["value"]
                     self.assertEqual(display_name, name)
 
+    @staticmethod
+    def cluster_grafana():
+        docs = yaml.safe_load_all((REPO / "kubernetes/apps/grafana/workload.yaml").read_text())
+        (deployment,) = (d for d in docs if d["kind"] == "Deployment")
+        return deployment["spec"]["template"]["spec"]["containers"][0]
+
     def test_grafana_alert_interval_matches_its_default_scheduler(self):
         provision = yaml.safe_load((REPO / "hosts/server-1/observability/grafana/"
                                     "provisioning/alerting/telemetry.yaml").read_text())
@@ -60,20 +66,19 @@ class AgentDashboardTests(unittest.TestCase):
 
     def test_self_monitoring_and_rules_are_internal(self):
         stack = yaml.safe_load((REPO / "hosts/server-1/observability/compose.yaml").read_text())
-        self.assertEqual(stack["services"]["prometheus"]["ports"], ["127.0.0.1:19090:9090"])
+        self.assertEqual(set(stack["services"]), {"alloy"})
+        self.assertTrue(all(port.startswith("127.0.0.1:") for port in stack["services"]["alloy"]["ports"]))
         mounts = stack["services"]["alloy"]["volumes"]
         disk_mounts = [mount for mount in mounts if ":/telemetry-disks/" in mount]
-        self.assertEqual(len(disk_mounts), 6)
+        self.assertEqual(len(disk_mounts), 4)
         self.assertTrue(all(mount.endswith(":ro") for mount in disk_mounts))
         # The root filesystem is watched through a narrow stand-in, never "/".
         self.assertIn("/usr:/telemetry-disks/root:ro", disk_mounts)
 
     def test_alert_delivery_credentials_stay_out_of_git(self):
-        stack = yaml.safe_load((REPO / "hosts/server-1/observability/compose.yaml").read_text())
-        grafana = stack["services"]["grafana"]
-        self.assertIn("ping_me_config", grafana["secrets"])
-        self.assertEqual(grafana["entrypoint"][-1], "/etc/grafana/ping-me-entrypoint.sh")
-        self.assertNotIn("PING_ME_BOT_TOKEN", grafana["environment"])
+        env = {e["name"]: e for e in self.cluster_grafana()["env"]}
+        for name in ("PING_ME_BOT_TOKEN", "PING_ME_CHANNEL_ID", "PING_ME_USER_ID"):
+            self.assertEqual(env[name]["valueFrom"]["secretKeyRef"]["name"], "grafana-ping-me")
         delivery = yaml.safe_load((REPO / "hosts/server-1/observability/grafana/provisioning/"
                                    "alerting/ping-me-discord.yaml").read_text())
         (receiver,) = delivery["contactPoints"][0]["receivers"]
@@ -87,12 +92,12 @@ class AgentDashboardTests(unittest.TestCase):
     def test_grafana_reserves_memory_for_datasource_processes(self):
         # This is a capacity-policy guard, not an OOM simulation. The behavioral
         # regression is repeated browser loading against an isolated Grafana.
-        stack = yaml.safe_load((REPO / "hosts/server-1/observability/compose.yaml").read_text())
-        grafana = stack["services"]["grafana"]
-        self.assertEqual(grafana["mem_limit"], "1g")
+        grafana = self.cluster_grafana()
+        self.assertEqual(grafana["resources"]["limits"]["memory"], "1Gi")
         # The Go target is per process, not a budget for the whole container;
         # Grafana also launches separate Loki/Prometheus and other plugins.
-        self.assertEqual(grafana["environment"].get("GOMEMLIMIT"), "256MiB")
+        env = {e["name"]: e.get("value") for e in grafana["env"]}
+        self.assertEqual(env["GOMEMLIMIT"], "256MiB")
 
 
 if __name__ == "__main__":

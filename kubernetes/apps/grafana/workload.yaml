@@ -71,6 +71,9 @@ spec:
             - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
             - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
             - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            # Otherwise Grafana unloads its bundled plugins to update them, and
+            # can't replace them on a read-only filesystem.
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
             - {name: GF_SECURITY_COOKIE_SECURE, value: "true"}
             - {name: GF_DATABASE_TYPE, value: postgres}
             - {name: GF_DATABASE_HOST, value: "postgres-rw.postgres.svc.cluster.local:5432"}

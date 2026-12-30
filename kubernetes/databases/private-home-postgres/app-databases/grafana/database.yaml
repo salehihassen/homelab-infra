@@ -1,4 +1,4 @@
-# Password must match the app runtime Secret (docs/kubernetes/grafana-migration.md).
+# Password must match the app runtime Secret (docs/kubernetes/observability.md).
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
