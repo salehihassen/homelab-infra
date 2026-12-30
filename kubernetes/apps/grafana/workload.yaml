@@ -33,6 +33,9 @@ spec:
       nodeSelector:
         homelab.example/cluster: private-home
         homelab.example/local-storage: "true"
+      # Temporarily admit the NAS while a storage node is offline.
+      tolerations:
+        - {key: homelab.example/nas, operator: Equal, value: "true", effect: NoSchedule}
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
