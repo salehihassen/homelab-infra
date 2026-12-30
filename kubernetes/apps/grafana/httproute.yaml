@@ -8,6 +8,7 @@ spec:
       namespace: envoy-gateway-system
       sectionName: https
   hostnames:
+    - "grafana.${PRIVATE_ZONE}"
     - "grafana-k3s.${PRIVATE_ZONE}"
   rules:
     - timeouts: {request: 120s}

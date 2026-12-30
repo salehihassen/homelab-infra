@@ -1,0 +1,62 @@
+# Writers and readers outside the cluster have separate accounts, so a writer's
+# password can't read logs. Everything else about Loki stays in the cluster.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: loki-write
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "loki.${PRIVATE_ZONE}"
+  rules:
+    - matches:
+        - path: {type: Exact, value: /loki/api/v1/push}
+        - path: {type: Exact, value: /otlp/v1/logs}
+        - path: {type: Exact, value: /ready}
+      timeouts: {request: 60s}
+      backendRefs:
+        - name: loki
+          port: 3100
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: loki-write
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: loki-write}
+  basicAuth:
+    users: {name: loki-writers}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: loki-read
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "loki.${PRIVATE_ZONE}"
+  rules:
+    - matches:
+        - path: {type: Exact, value: /loki/api/v1/query_range}
+          method: GET
+      timeouts: {request: 120s}
+      backendRefs:
+        - name: loki
+          port: 3100
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: loki-read
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: loki-read}
+  basicAuth:
+    users: {name: loki-readers}

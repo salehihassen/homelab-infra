@@ -83,6 +83,8 @@ spec:
               - kubernetes/apps/grafana
               - kubernetes/apps/grafana-mcp
               - kubernetes/apps/loki
+              - kubernetes/apps/prometheus
+              - kubernetes/infrastructure/log-collector
               - hosts/server-1/observability/grafana
               - kubernetes/infrastructure/cloudnative-pg
               - kubernetes/databases/private-home-postgres

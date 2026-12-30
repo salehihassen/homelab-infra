@@ -83,7 +83,6 @@ services:
       - --stability.level=public-preview
       - /etc/alloy/config.alloy
     restart: unless-stopped
-    depends_on: [loki]
     ports:
       - "127.0.0.1:12345:12345"
       # OTLP/HTTP for agent telemetry. Localhost only; remote writers use the
@@ -91,9 +90,14 @@ services:
       - "127.0.0.1:4318:4318"
     environment:
       HOST_LABEL: ${HOST_LABEL:?Set HOST_LABEL in /opt/observability/.env}
+      CLUSTER_LOKI_URL: ${CLUSTER_LOKI_URL:?Set CLUSTER_LOKI_URL in /opt/observability/.env}
+      CLUSTER_METRICS_URL: ${CLUSTER_METRICS_URL:?Set CLUSTER_METRICS_URL in /opt/observability/.env}
+      CLUSTER_GRAFANA_URL: ${CLUSTER_GRAFANA_URL:?Set CLUSTER_GRAFANA_URL in /opt/observability/.env}
     secrets:
       - langfuse_public_key
       - langfuse_secret_key
+      - loki_writer_password
+      - metrics_writer_password
     volumes:
       - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
       - /opt/observability/data/alloy:/var/lib/alloy/data
@@ -156,6 +160,11 @@ secrets:
     file: /opt/observability/secrets/langfuse_public_key
   langfuse_secret_key:
     file: /opt/observability/secrets/langfuse_secret_key
+  # Push-only accounts on the private-home cluster's Gateway.
+  loki_writer_password:
+    file: /opt/observability/secrets/loki_writer_password
+  metrics_writer_password:
+    file: /opt/observability/secrets/metrics_writer_password
   # Personal Ping Me bot token, channel ID and user ID, shared with agent pings
   # and kept outside the stack in the host's AI agent credentials directory.
   ping_me_config:

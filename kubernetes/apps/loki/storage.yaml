@@ -67,3 +67,18 @@ spec:
       nodeSelectorTerms:
         - matchExpressions:
             - {key: homelab.example/loki-storage, operator: In, values: ["3"]}
+---
+# The third replica runs on the NAS, which has no dedicated Loki filesystem.
+# The StatefulSet adopts this claim by name instead of creating one from its
+# template.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-loki-2
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  storageClassName: local-retain
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 12Gi}
