@@ -7,6 +7,8 @@ datasources:
     url: http://loki.loki.svc.cluster.local:3100
     isDefault: true
     editable: false
+    jsonData:
+      timeout: 120
   - name: Prometheus
     uid: prometheus
     type: prometheus

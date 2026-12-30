@@ -130,6 +130,18 @@ stay inaccessible to Grafana's runtime identity.
 
 ## Loki storage and restarts
 
+The control-plane replicas keep their recent writes on a dedicated filesystem.
+To prepare one:
+
+1. Mount a filesystem with at least 12 GiB usable, plus room for a B2 outage, at
+   `/var/lib/loki-storage`, and make it mount at boot. Check it with
+   `findmnt --mountpoint /var/lib/loki-storage`.
+2. Create `data` **inside the mounted filesystem**, owner `10001:10001`, mode
+   `0750`. Leave the root disk's mountpoint empty, so Loki refuses to start when
+   the mount is missing.
+3. Label the node `homelab.example/loki-storage` with an unused value: `1`, `2`
+   or `3`. Each matches one static volume in `kubernetes/apps/loki/storage.yaml`.
+
 Routine restarts replay the local WAL. Before a planned scale-down, stop
 incoming writes and use per-Pod loopback forwards to call
 `POST /ingester/shutdown?flush=true&terminate=false&delete_ring_tokens=false`.
@@ -159,4 +171,6 @@ runs on the other node.
 server-1 ran Loki, Grafana and Prometheus in Compose until 2026-12-30. Their
 history was imported here. Imported log lines carry the label `origin="compose"`.
 The final archives are on the NAS, and the old data directories remain under
-`/opt/observability/data` until the owner removes them.
+`/opt/observability/data` until the owner removes them. When removing `grafana`,
+also remove its `paths` and `sqlite` entries from
+`hosts/server-1/observability/backup.yaml`, or the nightly backup fails.

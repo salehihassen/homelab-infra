@@ -36,8 +36,8 @@ local/                    # untracked: real host names, domains, scan patterns
 
 Copy `hosts/server-1/.env.example` to `.env`, each stack's `.env.example` to
 `.env`, and each `routing.env.example` to `routing.env`. Replace placeholder
-domains, IPs, image references, source paths, devices, secrets and the Loki
-ingress auth hash with your own values. Provision the runtime data and
+domains, IPs, image references, source paths, devices and secrets with your
+own values. Provision the runtime data and
 application credentials described in each stack's README and `backup.yaml`;
 the example env files describe interpolation/routing settings, not restored
 application data. Existing deployment files must not be overwritten with

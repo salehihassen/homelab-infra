@@ -91,7 +91,7 @@ is on a separate filesystem from `/`), `logs_journal`, `logs_t3`, `logs_docker`,
 
 Root-disk threshold and exhaustion-projection alerts (`HostRootDiskLow` <75 GiB,
 `HostRootDiskCritical` <30 GiB, `HostRootDiskFillingFast`, `HostRootDiskFillsWithin24h`)
-live in `hosts/server-1/observability/prometheus-rules.yml`.
+live in `kubernetes/apps/prometheus/prometheus-rules.yml`.
 
 ## 5. Incident response and periodic review
 
