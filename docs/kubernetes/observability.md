@@ -23,11 +23,13 @@ which redacts it before forwarding.
 | log-collector | 1 replica, any node | Read positions only |
 
 Loki accepts writes while two of its three replicas are up. During a longer
-outage the host collectors keep retrying. Docker keeps up to 30 MB of logs per
+outage every collector keeps retrying. Docker keeps up to 30 MB of logs per
 container, so an outage that outlasts that loses the oldest lines. Agent logs
-and metrics wait in a queue on disk.
+and metrics wait in a queue on disk; Prometheus accepts metrics up to 24 hours
+late.
 
-Email Assist's logs are not collected. Node system logs from the cluster are
+Email Assist's logs are filtered out by the collector, although its account could
+read them. Node system logs from the cluster are
 not collected either.
 
 ## Access from outside the cluster
@@ -58,21 +60,31 @@ Discord alerts.
 
 ## First setup
 
-1. Label the NAS for Loki: `kubectl label node <nas> homelab.example/loki-storage=2`.
-   Its claim, `data-loki-2`, uses the `local-retain` class because the NAS has no
-   dedicated Loki filesystem.
-2. Create the `prometheus` namespace and the Secrets above before merging.
-3. Add DNS records for `loki`, `metrics` and `grafana` as in
-   [gateway.md](gateway.md#adding-a-site). server-2 already pushes to `loki`, so
-   its record moves server-2 without a configuration change.
-4. In server-1's `/opt/observability/.env`, set the three `CLUSTER_*_URL` values,
-   then recreate only `alloy`.
-5. Set `LOKI_URL`, `LOKI_USERNAME` and `LOKI_PASSWORD_FILE` in the Langfuse cost
+1. Label the NAS: `kubectl label node <nas> homelab.example/loki-storage=nas`.
+   Don't reuse `1`, `2` or `3`: those select the dedicated Loki filesystems, which
+   the NAS doesn't have.
+2. **Before Loki has three replicas,** create the namespace and the third claim
+   from `kubernetes/apps/loki/storage.yaml`. Otherwise the StatefulSet
+   creates `data-loki-2` with the wrong storage class, and Flux can't correct it.
+   Its `local-retain` class comes from the PostgreSQL manifests.
+3. Create the `prometheus` namespace and the Secrets above.
+4. After Flux applies everything, add DNS records for `loki`, `metrics` and
+   `grafana` as in [gateway.md](gateway.md#adding-a-site), only for ingress
+   nodes that are up. server-2 already pushes to `loki`, so its record moves it.
+5. In server-1's `/opt/observability/.env`, set the three `CLUSTER_*_URL` values.
+   Stop Compose Grafana first, or its alerts fire for metrics that have moved.
+   Then recreate only `alloy`.
+6. Recreate server-2's `alloy` to pick up its retry setting.
+7. Set `LOKI_URL`, `LOKI_USERNAME` and `LOKI_PASSWORD_FILE` in the Langfuse cost
    sync's settings.
+8. Import the Compose Loki and Prometheus history and compare it with the
+   source before stopping them. Keep their data directories.
+9. Flux doesn't prune, so delete the old bridge policy:
+   `kubectl -n grafana delete networkpolicy grafana-to-compose-read-bridge`.
 
 ## If a node is lost
 
 - **server-1 or server-5:** see [loki-migration.md](loki-migration.md#rehearsal-and-follow-up)
   for replacing a Loki replica's storage.
 - **NAS:** metrics stop until it returns, and Loki runs on two replicas. The
-  collectors queue metrics for a limited time.
+  collectors queue metrics meanwhile.

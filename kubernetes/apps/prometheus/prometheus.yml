@@ -33,5 +33,5 @@ otlp:
 
 storage:
   tsdb:
-    # Clients batch and retry; accept samples that arrive a little late.
-    out_of_order_time_window: 30m
+    # Collectors queue through an outage; accept what they send afterwards.
+    out_of_order_time_window: 24h

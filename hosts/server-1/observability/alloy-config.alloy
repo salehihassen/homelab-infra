@@ -9,9 +9,19 @@ logging {
 // Alloy pushes its own metrics; Prometheus alerts when they stop arriving.
 prometheus.exporter.self "alloy" { }
 
+// The exporter labels itself job="integrations/self"; alerts and dashboards
+// expect job="alloy".
+discovery.relabel "alloy" {
+	targets = prometheus.exporter.self.alloy.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "alloy"
+	}
+}
+
 prometheus.scrape "alloy" {
-	targets         = prometheus.exporter.self.alloy.targets
-	job_name        = "alloy"
+	targets         = discovery.relabel.alloy.output
 	scrape_interval = "15s"
 	forward_to      = [prometheus.remote_write.control_plane.receiver]
 }
@@ -370,24 +380,28 @@ otelcol.storage.file "agents" {
 	directory = "/var/lib/alloy/data/otel-queue"
 }
 
+// Password files are polled: the host can run out of inotify instances, and
+// then Alloy doesn't start.
 local.file "loki_writer_password" {
 	filename  = "/run/secrets/loki_writer_password"
+	detector  = "poll"
 	is_secret = true
 }
 
 otelcol.auth.basic "loki" {
 	username = "logshipper"
-	password = local.file.loki_writer_password.content
+	password = string.trim_space(convert.nonsensitive(local.file.loki_writer_password.content))
 }
 
 local.file "metrics_writer_password" {
 	filename  = "/run/secrets/metrics_writer_password"
+	detector  = "poll"
 	is_secret = true
 }
 
 otelcol.auth.basic "metrics" {
 	username = "metrics"
-	password = local.file.metrics_writer_password.content
+	password = string.trim_space(convert.nonsensitive(local.file.metrics_writer_password.content))
 }
 
 // max_elapsed_time 0 keeps retrying through a cluster outage.
@@ -428,11 +442,13 @@ otelcol.exporter.otlphttp "prometheus" {
 // Langfuse project keys are Compose secrets from /opt/observability/secrets.
 local.file "langfuse_public_key" {
 	filename  = "/run/secrets/langfuse_public_key"
+	detector  = "poll"
 	is_secret = false
 }
 
 local.file "langfuse_secret_key" {
 	filename  = "/run/secrets/langfuse_secret_key"
+	detector  = "poll"
 	is_secret = true
 }
 

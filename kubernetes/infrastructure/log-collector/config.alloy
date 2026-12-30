@@ -12,7 +12,8 @@ discovery.kubernetes "pods" {
 discovery.relabel "pods" {
 	targets = discovery.kubernetes.pods.targets
 
-	// Email Assist handles mailbox contents, so its logs stay out.
+	// Email Assist handles mailbox contents, so its logs stay out. This is only
+	// a filter: the ServiceAccount can read every namespace's logs.
 	rule {
 		source_labels = ["__meta_kubernetes_namespace"]
 		regex         = "email-assist"

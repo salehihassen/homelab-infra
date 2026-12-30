@@ -32,7 +32,7 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - {key: homelab.example/cluster, operator: In, values: ["private-home"]}
-                  - {key: homelab.example/loki-storage, operator: In, values: ["1", "2", "3"]}
+                  - {key: homelab.example/loki-storage, operator: In, values: ["1", "2", "3", "nas"]}
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector:

@@ -18,7 +18,6 @@ CPAMP is opened read-only. Nothing is ever deleted from Langfuse.
 
 Configuration (environment): CPAMP_DB, STATE_DB, LANGFUSE_URL, LOKI_URL,
 LOKI_USERNAME and LOKI_PASSWORD_FILE (if Loki needs a login),
-LOKI_USERNAME and LOKI_PASSWORD_FILE (if Loki needs a login),
 LANGFUSE_PUBLIC_KEY_FILE, LANGFUSE_SECRET_KEY_FILE.
 """
 

@@ -69,8 +69,9 @@ spec:
             - {key: homelab.example/loki-storage, operator: In, values: ["3"]}
 ---
 # The third replica runs on the NAS, which has no dedicated Loki filesystem.
-# The StatefulSet adopts this claim by name instead of creating one from its
-# template.
+# The StatefulSet adopts this claim by name. It must exist before the replica
+# does, or the StatefulSet creates one with the wrong class from its template
+# (docs/kubernetes/observability.md).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
