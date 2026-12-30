@@ -17,6 +17,7 @@ effective-cost.py, so totals agree with the CPAMP usage exports.
 CPAMP is opened read-only. Nothing is ever deleted from Langfuse.
 
 Configuration (environment): CPAMP_DB, STATE_DB, LANGFUSE_URL, LOKI_URL,
+LOKI_USERNAME and LOKI_PASSWORD_FILE (if Loki needs a login),
 LANGFUSE_PUBLIC_KEY_FILE, LANGFUSE_SECRET_KEY_FILE.
 """
 
@@ -436,15 +437,25 @@ class Langfuse:
 
 
 class Loki:
-    def __init__(self, url):
+    def __init__(self, url, username=None, password=None):
         self.url = url.rstrip("/")
+        self.headers = {}
+        if username:
+            token = base64.b64encode(f"{username}:{password}".encode()).decode()
+            self.headers = {"Authorization": "Basic " + token}
+
+    @classmethod
+    def from_env(cls):
+        username = os.environ.get("LOKI_USERNAME")
+        return cls(os.environ["LOKI_URL"], username,
+                   pathlib.Path(os.environ["LOKI_PASSWORD_FILE"]).read_text().strip() if username else None)
 
     def events(self, start_ms, end_ms):
         start_ns, end_ns = start_ms * 1_000_000, end_ms * 1_000_000
         while start_ns < end_ns:
             query = urllib.parse.urlencode({"query": LOKI_QUERY, "start": start_ns, "end": end_ns,
                                             "limit": LOKI_PAGE, "direction": "forward"})
-            result = http_json(f"{self.url}/loki/api/v1/query_range?{query}")["data"]["result"]
+            result = http_json(f"{self.url}/loki/api/v1/query_range?{query}", headers=self.headers)["data"]["result"]
             rows = [(int(ts), s["stream"]) for s in result for ts, _line in s["values"]]
             yield from (stream for _, stream in rows)
             if len(rows) < LOKI_PAGE:
@@ -531,7 +542,7 @@ def fast_lookup(db):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--since-hours", type=float, default=0,
-                        help="also collect Codex calls this far back (Loki keeps 14 days)")
+                        help="also collect Codex calls this far back (Loki keeps 90 days)")
     parser.add_argument("--dry-run", action="store_true", help="show the price book; write nothing")
     args = parser.parse_args()
 
@@ -567,7 +578,7 @@ def main():
         set_meta(state, "codex_first", str(first))
         set_meta(state, "codex_cursor", str(cursor))
         end_ms = now_ms - SETTLE_MS
-        collect_codex(state, Loki(os.environ["LOKI_URL"]), max(first, cursor - OVERLAP_MS), end_ms)
+        collect_codex(state, Loki.from_env(), max(first, cursor - OVERLAP_MS), end_ms)
         sent, waiting, unpriced = send_codex(state, langfuse, now_ms, fast_lookup(db))
         set_meta(state, "codex_cursor", str(end_ms))
 

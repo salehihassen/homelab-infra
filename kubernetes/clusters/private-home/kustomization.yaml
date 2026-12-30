@@ -11,3 +11,5 @@ resources:
   - grafana.yaml
   - grafana-mcp.yaml
   - loki.yaml
+  - prometheus.yaml
+  - log-collector.yaml

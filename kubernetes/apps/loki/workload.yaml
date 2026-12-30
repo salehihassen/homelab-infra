@@ -4,8 +4,8 @@ metadata:
   name: loki
 spec:
   serviceName: loki-ring
-  # Restore three replicas after the third control-plane node returns.
-  replicas: 2
+  # server-1, server-5 and the NAS. Writes need two of the three.
+  replicas: 3
   # All three must start without waiting for the first replica's readiness.
   podManagementPolicy: Parallel
   updateStrategy:
@@ -23,13 +23,16 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 120
+      # The NAS holds the third replica (its claim is in storage.yaml).
+      tolerations:
+        - {key: homelab.example/nas, operator: Equal, value: "true", effect: NoSchedule}
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
                   - {key: homelab.example/cluster, operator: In, values: ["private-home"]}
-                  - {key: homelab.example/loki-storage, operator: In, values: ["1", "2", "3"]}
+                  - {key: homelab.example/loki-storage, operator: In, values: ["1", "2", "3", "nas"]}
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector:

@@ -3,8 +3,29 @@ logging {
 	format = "logfmt"
 }
 
-// Self-monitoring stays on the Docker networks. Prometheus scrapes Alloy's
-// own /metrics independently, so an Alloy outage remains detectable.
+// Logs and metrics go to Loki and Prometheus in the private-home cluster
+// (docs/kubernetes/observability.md). Traces go to Langfuse on this host.
+
+// Alloy pushes its own metrics; Prometheus alerts when they stop arriving.
+prometheus.exporter.self "alloy" { }
+
+// The exporter labels itself job="integrations/self"; alerts and dashboards
+// expect job="alloy".
+discovery.relabel "alloy" {
+	targets = prometheus.exporter.self.alloy.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "alloy"
+	}
+}
+
+prometheus.scrape "alloy" {
+	targets         = discovery.relabel.alloy.output
+	scrape_interval = "15s"
+	forward_to      = [prometheus.remote_write.control_plane.receiver]
+}
+
 prometheus.exporter.unix "telemetry_disks" {
 	set_collectors = ["filesystem"]
 
@@ -20,6 +41,14 @@ prometheus.exporter.blackbox "telemetry_dependencies" {
     timeout: 3s
     http:
       preferred_ip_protocol: ip4
+  loki_ready:
+    prober: http
+    timeout: 3s
+    http:
+      preferred_ip_protocol: ip4
+      basic_auth:
+        username: logshipper
+        password_file: /run/secrets/loki_writer_password
   tcp_ready:
     prober: tcp
     timeout: 3s
@@ -30,8 +59,8 @@ prometheus.exporter.blackbox "telemetry_dependencies" {
 		{"name" = "telemetry/clickhouse", "address" = "http://clickhouse:8123/ping", "module" = "http_ready", "dependency" = "clickhouse"},
 		{"name" = "telemetry/minio", "address" = "http://minio:9000/minio/health/ready", "module" = "http_ready", "dependency" = "minio"},
 		{"name" = "telemetry/redis", "address" = "redis:6379", "module" = "tcp_ready", "dependency" = "redis"},
-		{"name" = "telemetry/loki", "address" = "http://loki:3100/ready", "module" = "http_ready", "dependency" = "loki"},
-		{"name" = "telemetry/grafana", "address" = "http://grafana:3000/api/health", "module" = "http_ready", "dependency" = "grafana"},
+		{"name" = "telemetry/loki", "address" = sys.env("CLUSTER_LOKI_URL") + "/ready", "module" = "loki_ready", "dependency" = "loki"},
+		{"name" = "telemetry/grafana", "address" = sys.env("CLUSTER_GRAFANA_URL") + "/api/health", "module" = "http_ready", "dependency" = "grafana"},
 	]
 }
 
@@ -63,7 +92,12 @@ prometheus.remote_write "control_plane" {
 	external_labels = {"host" = sys.env("HOST_LABEL"), "stack" = "ai-observability"}
 
 	endpoint {
-		url = "http://prometheus:9090/api/v1/write"
+		url = sys.env("CLUSTER_METRICS_URL") + "/api/v1/write"
+
+		basic_auth {
+			username      = "metrics"
+			password_file = "/run/secrets/metrics_writer_password"
+		}
 	}
 }
 
@@ -122,7 +156,16 @@ loki.process "local" {
 
 loki.write "local" {
 	endpoint {
-		url = "http://loki:3100/loki/api/v1/push"
+		url = sys.env("CLUSTER_LOKI_URL") + "/loki/api/v1/push"
+
+		// Keep retrying through a cluster outage. Reading pauses meanwhile;
+		// Docker keeps up to three 10 MiB log files per container.
+		max_backoff_retries = 0
+
+		basic_auth {
+			username      = "logshipper"
+			password_file = "/run/secrets/loki_writer_password"
+		}
 	}
 }
 
@@ -337,13 +380,44 @@ otelcol.storage.file "agents" {
 	directory = "/var/lib/alloy/data/otel-queue"
 }
 
+// Password files are polled: the host can run out of inotify instances, and
+// then Alloy doesn't start.
+local.file "loki_writer_password" {
+	filename  = "/run/secrets/loki_writer_password"
+	detector  = "poll"
+	is_secret = true
+}
+
+otelcol.auth.basic "loki" {
+	username = "logshipper"
+	password = string.trim_space(convert.nonsensitive(local.file.loki_writer_password.content))
+}
+
+local.file "metrics_writer_password" {
+	filename  = "/run/secrets/metrics_writer_password"
+	detector  = "poll"
+	is_secret = true
+}
+
+otelcol.auth.basic "metrics" {
+	username = "metrics"
+	password = string.trim_space(convert.nonsensitive(local.file.metrics_writer_password.content))
+}
+
+// max_elapsed_time 0 keeps retrying through a cluster outage.
 otelcol.exporter.otlphttp "loki" {
 	client {
-		endpoint = "http://loki:3100/otlp"
+		endpoint = sys.env("CLUSTER_LOKI_URL") + "/otlp"
+		auth     = otelcol.auth.basic.loki.handler
+	}
+
+	retry_on_failure {
+		max_elapsed_time = "0s"
 	}
 
 	sending_queue {
-		storage = otelcol.storage.file.agents.handler
+		queue_size = 5000
+		storage    = otelcol.storage.file.agents.handler
 	}
 }
 
@@ -351,22 +425,30 @@ otelcol.exporter.otlphttp "loki" {
 // cumulative (its otlp-deltatocumulative feature), so no conversion here.
 otelcol.exporter.otlphttp "prometheus" {
 	client {
-		endpoint = "http://prometheus:9090/api/v1/otlp"
+		endpoint = sys.env("CLUSTER_METRICS_URL") + "/api/v1/otlp"
+		auth     = otelcol.auth.basic.metrics.handler
+	}
+
+	retry_on_failure {
+		max_elapsed_time = "0s"
 	}
 
 	sending_queue {
-		storage = otelcol.storage.file.agents.handler
+		queue_size = 5000
+		storage    = otelcol.storage.file.agents.handler
 	}
 }
 
 // Langfuse project keys are Compose secrets from /opt/observability/secrets.
 local.file "langfuse_public_key" {
 	filename  = "/run/secrets/langfuse_public_key"
+	detector  = "poll"
 	is_secret = false
 }
 
 local.file "langfuse_secret_key" {
 	filename  = "/run/secrets/langfuse_secret_key"
+	detector  = "poll"
 	is_secret = true
 }
 

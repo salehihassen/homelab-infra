@@ -160,8 +160,16 @@ validate_alloy() {
     "$(service_image alloy)" fmt --test /etc/alloy/config.alloy
   docker run --rm --network none --read-only \
     --env HOST_LABEL=docker-host \
+    --env CLUSTER_LOKI_URL=https://loki.private.example \
+    --env CLUSTER_METRICS_URL=https://metrics.private.example \
+    --env CLUSTER_GRAFANA_URL=https://grafana.private.example \
     --mount "type=bind,src=$host_dir/observability/alloy-config.alloy,dst=/etc/alloy/config.alloy,readonly" \
     "$(service_image alloy)" validate --stability.level=public-preview /etc/alloy/config.alloy
+  local -a collector=(docker run --rm --network none --read-only
+    --mount "type=bind,src=$repo_root/kubernetes/infrastructure/log-collector/config.alloy,dst=/etc/alloy/config.alloy,readonly"
+    "$(service_image alloy)")
+  "${collector[@]}" fmt --test /etc/alloy/config.alloy
+  "${collector[@]}" validate /etc/alloy/config.alloy
   python3 scripts/test-harness-normalization.py --image "$(service_image alloy)"
 }
 
@@ -178,6 +186,14 @@ validate_prometheus() {
     --entrypoint promtool "$prometheus_image" check config /etc/prometheus/prometheus.yml
   docker run --rm --network none --read-only \
     "${prometheus_mounts[@]}" \
+    --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+    --workdir /etc/prometheus --entrypoint promtool "$prometheus_image" \
+    test rules prometheus-rules.test.yml
+  # The private-home cluster's Prometheus, with the same image.
+  local cluster_mount="type=bind,src=$repo_root/kubernetes/apps/prometheus,dst=/etc/prometheus,readonly"
+  docker run --rm --network none --read-only --mount "$cluster_mount" \
+    --entrypoint promtool "$prometheus_image" check config /etc/prometheus/prometheus.yml
+  docker run --rm --network none --read-only --mount "$cluster_mount" \
     --tmpfs /tmp:rw,noexec,nosuid,size=64m \
     --workdir /etc/prometheus --entrypoint promtool "$prometheus_image" \
     test rules prometheus-rules.test.yml

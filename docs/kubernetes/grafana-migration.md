@@ -1,5 +1,8 @@
 # Move Grafana to private-home
 
+> **Superseded by [observability.md](observability.md).** Kept until the
+> Compose stack is removed; the recovery steps below still apply.
+
 Two Grafana replicas run on different private-home storage nodes. They share
 a fresh database on CloudNativePG, its primary Service follows failover, and
 its existing WAL and nightly backups cover Grafana's database. Both replicas

@@ -9,3 +9,10 @@ configMapGenerator:
       - provisioning/dashboards/agents.yaml
       - provisioning/dashboards/agents.json
       - provisioning/dashboards/telemetry-health.json
+  - name: grafana-alerting
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+    files:
+      - provisioning/alerting/ping-me-discord.yaml
+      - provisioning/alerting/telemetry.yaml

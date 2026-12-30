@@ -4,25 +4,14 @@ datasources:
     uid: loki
     type: loki
     access: proxy
-    url: https://observability-read.${PRIVATE_ZONE}/loki
+    url: http://loki.loki.svc.cluster.local:3100
     isDefault: true
     editable: false
-    basicAuth: true
-    basicAuthUser: grafana-reader
-    jsonData:
-      httpHeaderName1: X-Scope-OrgID
-    secureJsonData:
-      httpHeaderValue1: fake
-      basicAuthPassword: $BRIDGE_PASSWORD
   - name: Prometheus
     uid: prometheus
     type: prometheus
     access: proxy
-    url: https://observability-read.${PRIVATE_ZONE}/prometheus
+    url: http://prometheus.prometheus.svc.cluster.local:9090
     editable: false
-    basicAuth: true
-    basicAuthUser: grafana-reader
     jsonData:
-      httpMethod: GET
-    secureJsonData:
-      basicAuthPassword: $BRIDGE_PASSWORD
+      httpMethod: POST

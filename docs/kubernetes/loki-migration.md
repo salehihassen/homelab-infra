@@ -1,17 +1,7 @@
 # Migrate Loki to private-home
 
-Flux manages two Loki replicas while the third storage node is offline.
-Replication factor stays at three, so both active replicas must acknowledge
-writes. This enables tests and reconciliation while the other node is down.
-It provides no write availability during a replica loss or rolling restart.
-Use Kubernetes-authorized loopback port-forwards for synthetic writes.
-Production ingestion and the 14-day legacy history remain on Compose.
-There is no client HTTPRoute or production Grafana datasource here.
-
-When the third node is healthy, provision and label its WAL filesystem,
-restore the StatefulSet to three replicas in Git, and verify that the third
-claim binds before the full failover rehearsal. Do not switch production
-writers until that test passes.
+> **Superseded by [observability.md](observability.md).** Kept until the
+> Compose stack is removed; the recovery steps below still apply.
 
 ## Preserve the existing log history
 
