@@ -4,7 +4,7 @@ Run everything on the public server (`server-2`), from the repo root, unless a
 step says otherwise. A workstation also works if its kubeconfig reaches the API
 through your admin VPN. Existing Compose services keep running throughout.
 
-Pinned versions: K3s **v1.37.2+k3s1**, Flux **2.10.0**, Flux Operator
+Pinned versions: K3s **v1.37.4+k3s1**, Flux **2.10.0**, Flux Operator
 **0.62.1**. Upgrades are separate reviewed changes (see the end of this page).
 The reasoning behind each choice is in [architecture.md](architecture.md) and
 [gitops.md](gitops.md).
@@ -44,9 +44,9 @@ sudo grep -c REPLACE_WITH /etc/rancher/k3s/config.yaml   # must print 0
 ```
 
 ```bash
-curl -fL 'https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2%2Bk3s1/install.sh' -o /tmp/k3s-install.sh
+curl -fL 'https://raw.githubusercontent.com/k3s-io/k3s/v1.37.4%2Bk3s1/install.sh' -o /tmp/k3s-install.sh
 less /tmp/k3s-install.sh                   # read it before running it
-sudo env INSTALL_K3S_VERSION='v1.37.2+k3s1' sh /tmp/k3s-install.sh server
+sudo env INSTALL_K3S_VERSION='v1.37.4+k3s1' sh /tmp/k3s-install.sh server
 ```
 
 The node is named after `node-name` in the config (`public-server` in the
@@ -74,7 +74,7 @@ owns `/usr/local/bin/kubectl`:
 
 ```bash
 cd /tmp
-v=v1.37.2
+v=v1.37.4
 curl -fLO "https://dl.k8s.io/release/$v/bin/linux/amd64/kubectl"
 curl -fLO "https://dl.k8s.io/release/$v/bin/linux/amd64/kubectl.sha256"
 echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check --strict
