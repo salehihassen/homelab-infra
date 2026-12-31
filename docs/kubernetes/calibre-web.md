@@ -61,11 +61,13 @@ of the mounted folders. Files stay `1000:1000`, the library's owner
 
 ## Why it runs as root, and what it may do
 
-CWA is built on LinuxServer's base image. Its s6 `/init` runs as root inside
-the container to renumber its user `abc` to `PUID`/`PGID`, `chown` its own
-folders, write `/etc/localtime` and an ImageMagick policy, and install a
-crontab. Every long-running service (the web app, ingest, the metadata
-watcher) then runs as `abc` through `s6-setuidgid`.
+CWA 5 builds its own Debian-based runtime instead of LinuxServer's base
+image. `tini` runs `scripts/cwa_supervisor.py`, which starts `cwa-user-setup`
+and `scripts/cwa_init.py` as root to match `abc` to `PUID`/`PGID` and prepare
+the runtime. The supervisor then starts the web and job-worker processes as
+`abc` using `initgroups`, `setgid` and `setuid`. `CWA_WEB_WORKERS=2` bounds the
+number of web workers on the NAS. `CWA_STOP_TIMEOUT=25` gives each child
+process group up to 25 seconds to stop within the Pod's 60-second grace period.
 
 So the namespace enforces Pod Security `baseline` instead of `restricted`
 (it still warns and audits at `restricted`), and the StatefulSet carries a
@@ -82,6 +84,14 @@ allows root and a writable root filesystem, but still requires:
 
 Its NetworkPolicies admit only Envoy on 8083, and allow egress only to DNS
 and HTTPS on public addresses (metadata and cover lookups).
+
+Startup and liveness probe `/health/live` for HTTP responsiveness without
+querying `metadata.db`. Startup allows up to ten minutes for initialization
+and worker database migrations: a listening Gunicorn TCP socket alone does
+not mean a worker has finished booting. Gunicorn and CWA's supervisor handle
+stuck workers; an external request only checks the worker that accepts it.
+Readiness checks the static login page, not database readiness. All three
+probes allow three seconds for a response to tolerate short NAS I/O spikes.
 
 A later improvement is user namespaces (`hostUsers: false`), so container
 root maps to an unprivileged host UID; it needs ID-mapped mounts on the
@@ -103,7 +113,7 @@ existing `metadata.db` on its own. Then replace the default `admin` /
 
 ```bash
 kubectl --context private-home -n calibre-web exec -i calibre-web-0 -- \
-  bash -c 'read -r cred; cd /app/calibre-web-automated && s6-setuidgid abc python3 cps.py -p /config/app.db -s "$cred"' <<<"admin:<new password>"
+  bash -c 'read -r cred; cd /app/calibre-web-automated && runuser -u abc -- python3 cps.py -p /config/app.db -s "$cred"' <<<"admin:<new password>"
 ```
 
 Add A/AAAA records for `books.${PRIVATE_ZONE}` pointing at the ingress
@@ -123,10 +133,65 @@ nodes, as for the other apps (`docs/kubernetes/gateway.md`).
 
   CWA's Kobo sync needs a URL the Kobo can reach, which would mean a public
   endpoint; none is set up. It would also only sync EPUB/KEPUB, not PDFs. To
-  enable it later: Admin → Edit Basic Configuration → Feature Configuration →
-  Enable Kobo sync; then create a Kobo Sync Token on the user's profile and
+  enable it later: Settings → Kobo → Kobo sync for this server (`/admin/kobo`);
+  then configure the user's Kobo sync under `/settings#kobo` and
   set `api_endpoint=` under `[OneStoreServices]` in the Kobo's
   `.kobo/Kobo/Kobo eReader.conf`.
+
+### Separate collections in one instance
+
+CWA 5 supports named libraries through **Settings / Libraries**. These are
+logical collections over the existing Calibre database, not independent
+`metadata.db` files: assigning a book does not move or duplicate its files.
+Use the library picker to browse a collection. The all-books view still
+contains the entire catalog, and a book may belong to several libraries.
+
+For a books/reference split, create two shared libraries and assign existing
+books explicitly. Library creation also creates matching subfolders under
+the ingest folder. Drop a future upload into its library's subfolder, or
+choose its destination in the web app. Files dropped at the top of the ingest
+folder do not enter shared libraries automatically: they remain in **All
+books** and **Settings / Libraries → In no library** until assigned. The
+**Loose files go into every adult's library** option applies only to adult
+personal libraries; disabling it does not route loose files into shared ones.
+Shelves remain reading lists within the catalog.
+
+Library creation also makes matching folders under `/config/originals`
+because `/cwa-originals` is not mounted. That fallback lives on the small
+config volume. Use `/mnt/pool/share/books-ingest/<library>` for routine imports
+rather than filling the config volume with original documents.
+
+### Upgrading from CWA 4
+
+The 5.0 upgrade replaces the web UI and classic endpoints and migrates the
+application database. Read the upstream release notes before changing the
+pinned image; keep `NETWORK_SHARE_MODE=true` for the FUSE pool. The deployment
+keeps its existing volumes, ownership settings, port and private route.
+
+Merging the manifest to `main` normally triggers Flux's rollout. Suspend the
+app's Kustomization before merging if preparing a controlled migration.
+
+Before allowing the new image to start:
+
+1. Suspend the app's Flux Kustomization and scale the StatefulSet to zero,
+   using the commands in **Rollback** below. Wait for the Pod to disappear
+   and keep other library writers stopped.
+2. Back up the complete config folder, library and ingest folder to a private
+   location. Include `.key`, all application databases, `metadata.db`, book
+   files, covers and OPF files. Restrict access to the config backup because
+   it contains credentials. Check SQLite integrity and record file hashes.
+3. Restore that backup into isolated folders and boot the new, digest-pinned
+   image against the copies. Block its network access to avoid duplicate
+   scheduled actions. Check catalog metadata, accounts, shelves, read-state
+   and file hashes, and exercise the library APIs before upgrading live data.
+4. Deploy the validated manifest, verify health and the same preservation
+   checks against the live volumes, and resume Flux once the Git source
+   contains the new image. Retain the original backup for rollback.
+
+After a failed migration, stop the application before restoring the complete
+pre-upgrade config and library snapshot together. Changing only the image
+back to version 4 is not a database rollback. Keep the failed state separately
+for diagnosis rather than overwriting the original backup.
 
 ## Rollback
 
