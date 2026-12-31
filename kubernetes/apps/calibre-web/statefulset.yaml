@@ -8,7 +8,7 @@ metadata:
   annotations:
     homelab.example/root-init-exemption: >-
       CWA's s6 init runs as root in the container to renumber its user to the
-      library's owner and set up cron; its services then run as that user.
+      library's owner; its services then run as that user.
       No host access; only the capabilities that init needs.
 spec:
   replicas: 1
@@ -34,7 +34,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: calibre-web
-          image: crocodilestick/calibre-web-automated:v4.0.8@sha256:5e00373854247750cc3e4479b492ae09293ff5e06ed10177f226634d97888679
+          image: crocodilestick/calibre-web-automated:v5.0.0@sha256:96b653d693a644ef3d6daae5705b363df7db859ba0cc9c486467ee0c96262dec
           env:
             # The library's owner on the NAS.
             - {name: PUID, value: "1000"}
@@ -43,6 +43,8 @@ spec:
             # The library is on a FUSE pool: poll instead of inotify, and
             # skip the recursive chown of the mounted folders.
             - {name: NETWORK_SHARE_MODE, value: "true"}
+            # Bound memory use on the NAS; each worker has its own cache.
+            - {name: CWA_WEB_WORKERS, value: "2"}
           ports:
             - {name: http, containerPort: 8083}
           volumeMounts:
@@ -58,7 +60,7 @@ spec:
           resources:
             requests: {cpu: 100m, memory: 512Mi}
             limits: {cpu: "2", memory: 3Gi}
-          # The first start unpacks Calibre's binaries.
+          # Allow the first start to migrate the application databases.
           startupProbe:
             tcpSocket: {port: http}
             periodSeconds: 10
@@ -67,7 +69,7 @@ spec:
             httpGet: {path: /login, port: http}
             periodSeconds: 15
           livenessProbe:
-            tcpSocket: {port: http}
+            httpGet: {path: /health/live, port: http}
             periodSeconds: 30
             failureThreshold: 4
       volumes:
