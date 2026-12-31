@@ -1,5 +1,5 @@
-# baseline, not restricted: Calibre-Web Automated's s6 init runs as root inside
-# the container to switch its services to the library's owner
+# baseline, not restricted: Calibre-Web Automated's tini/Python supervisor runs
+# setup as root, then drops service privileges to the library's owner
 # (docs/kubernetes/calibre-web.md).
 apiVersion: v1
 kind: Namespace

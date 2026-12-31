@@ -7,9 +7,9 @@ metadata:
   name: calibre-web
   annotations:
     homelab.example/root-init-exemption: >-
-      CWA's s6 init runs as root in the container to renumber its user to the
-      library's owner; its services then run as that user.
-      No host access; only the capabilities that init needs.
+      CWA's tini/Python supervisor runs user setup and initialization as root,
+      then drops service privileges to the library's owner with initgroups,
+      setgid and setuid. No host access; only setup and supervision capabilities.
 spec:
   replicas: 1
   serviceName: calibre-web
@@ -45,6 +45,8 @@ spec:
             - {name: NETWORK_SHARE_MODE, value: "true"}
             # Bound memory use on the NAS; each worker has its own cache.
             - {name: CWA_WEB_WORKERS, value: "2"}
+            # Give both child process groups time to stop within the Pod's 60s.
+            - {name: CWA_STOP_TIMEOUT, value: "25"}
           ports:
             - {name: http, containerPort: 8083}
           volumeMounts:
@@ -62,14 +64,17 @@ spec:
             limits: {cpu: "2", memory: 3Gi}
           # Allow the first start to migrate the application databases.
           startupProbe:
-            tcpSocket: {port: http}
+            httpGet: {path: /health/live, port: http}
+            timeoutSeconds: 3
             periodSeconds: 10
             failureThreshold: 60
           readinessProbe:
             httpGet: {path: /login, port: http}
+            timeoutSeconds: 3
             periodSeconds: 15
           livenessProbe:
             httpGet: {path: /health/live, port: http}
+            timeoutSeconds: 3
             periodSeconds: 30
             failureThreshold: 4
       volumes:

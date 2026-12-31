@@ -62,10 +62,12 @@ of the mounted folders. Files stay `1000:1000`, the library's owner
 ## Why it runs as root, and what it may do
 
 CWA 5 builds its own Debian-based runtime instead of LinuxServer's base
-image, but keeps s6 supervision. Its init runs as root inside the container
-to renumber its user `abc` to `PUID`/`PGID` and prepare its own folders and
-runtime configuration. The application services then run as `abc` through
-`s6-setuidgid`. `CWA_WEB_WORKERS=2` bounds the number of web workers on the NAS.
+image. `tini` runs `scripts/cwa_supervisor.py`, which starts `cwa-user-setup`
+and `scripts/cwa_init.py` as root to match `abc` to `PUID`/`PGID` and prepare
+the runtime. The supervisor then starts the web and job-worker processes as
+`abc` using `initgroups`, `setgid` and `setuid`. `CWA_WEB_WORKERS=2` bounds the
+number of web workers on the NAS. `CWA_STOP_TIMEOUT=25` gives each child
+process group up to 25 seconds to stop within the Pod's 60-second grace period.
 
 So the namespace enforces Pod Security `baseline` instead of `restricted`
 (it still warns and audits at `restricted`), and the StatefulSet carries a
@@ -83,9 +85,13 @@ allows root and a writable root filesystem, but still requires:
 Its NetworkPolicies admit only Envoy on 8083, and allow egress only to DNS
 and HTTPS on public addresses (metadata and cover lookups).
 
-The liveness probe uses CWA 5's `/health/live` endpoint, which detects stuck
-web workers without querying the library database. Readiness checks the
-login page; the startup probe allows up to ten minutes for initial migration.
+Startup and liveness probe `/health/live` for HTTP responsiveness without
+querying `metadata.db`. Startup allows up to ten minutes for initialization
+and worker database migrations: a listening Gunicorn TCP socket alone does
+not mean a worker has finished booting. Gunicorn and CWA's supervisor handle
+stuck workers; an external request only checks the worker that accepts it.
+Readiness checks the static login page, not database readiness. All three
+probes allow three seconds for a response to tolerate short NAS I/O spikes.
 
 A later improvement is user namespaces (`hostUsers: false`), so container
 root maps to an unprivileged host UID; it needs ID-mapped mounts on the
@@ -107,7 +113,7 @@ existing `metadata.db` on its own. Then replace the default `admin` /
 
 ```bash
 kubectl --context private-home -n calibre-web exec -i calibre-web-0 -- \
-  bash -c 'read -r cred; cd /app/calibre-web-automated && s6-setuidgid abc python3 cps.py -p /config/app.db -s "$cred"' <<<"admin:<new password>"
+  bash -c 'read -r cred; cd /app/calibre-web-automated && runuser -u abc -- python3 cps.py -p /config/app.db -s "$cred"' <<<"admin:<new password>"
 ```
 
 Add A/AAAA records for `books.${PRIVATE_ZONE}` pointing at the ingress
@@ -127,8 +133,8 @@ nodes, as for the other apps (`docs/kubernetes/gateway.md`).
 
   CWA's Kobo sync needs a URL the Kobo can reach, which would mean a public
   endpoint; none is set up. It would also only sync EPUB/KEPUB, not PDFs. To
-  enable it later: Admin → Edit Basic Configuration → Feature Configuration →
-  Enable Kobo sync; then create a Kobo Sync Token on the user's profile and
+  enable it later: Settings → Kobo → Kobo sync for this server (`/admin/kobo`);
+  then configure the user's Kobo sync under `/settings#kobo` and
   set `api_endpoint=` under `[OneStoreServices]` in the Kobo's
   `.kobo/Kobo/Kobo eReader.conf`.
 
@@ -143,9 +149,17 @@ contains the entire catalog, and a book may belong to several libraries.
 For a books/reference split, create two shared libraries and assign existing
 books explicitly. Library creation also creates matching subfolders under
 the ingest folder. Drop a future upload into its library's subfolder, or
-choose its destination in the web app. Disable the option that adds loose,
-unassigned imports to every library if the collections should stay separate.
+choose its destination in the web app. Files dropped at the top of the ingest
+folder do not enter shared libraries automatically: they remain in **All
+books** and **Settings / Libraries → In no library** until assigned. The
+**Loose files go into every adult's library** option applies only to adult
+personal libraries; disabling it does not route loose files into shared ones.
 Shelves remain reading lists within the catalog.
+
+Library creation also makes matching folders under `/config/originals`
+because `/cwa-originals` is not mounted. That fallback lives on the small
+config volume. Use `/mnt/pool/share/books-ingest/<library>` for routine imports
+rather than filling the config volume with original documents.
 
 ### Upgrading from CWA 4
 
@@ -153,6 +167,9 @@ The 5.0 upgrade replaces the web UI and classic endpoints and migrates the
 application database. Read the upstream release notes before changing the
 pinned image; keep `NETWORK_SHARE_MODE=true` for the FUSE pool. The deployment
 keeps its existing volumes, ownership settings, port and private route.
+
+Merging the manifest to `main` normally triggers Flux's rollout. Suspend the
+app's Kustomization before merging if preparing a controlled migration.
 
 Before allowing the new image to start:
 
