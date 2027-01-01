@@ -105,6 +105,8 @@ spec:
               ssh_pwauth: false
               mounts:
                 - [/dev/disk/by-id/virtio-hermes-guest, /mnt/hermes-guest, iso9660, "ro,nofail", "0", "0"]
-                - [/dev/disk/by-id/virtio-hermes-backup, /mnt/hermes-backup, iso9660, "ro,nofail,mode=0400,dmode=0500", "0", "0"]
+                # Under /root (mode 0700), so only root reaches the backup
+                # credentials; overriderockperm applies mode= to a Rock Ridge ISO.
+                - [/dev/disk/by-id/virtio-hermes-backup, /root/hermes-backup, iso9660, "ro,nofail,overriderockperm,mode=0400,dmode=0500", "0", "0"]
               runcmd:
                 - [bash, /mnt/hermes-guest/provision.sh]

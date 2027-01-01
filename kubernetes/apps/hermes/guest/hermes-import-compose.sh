@@ -20,8 +20,10 @@ bundle=${1:?usage: hermes-import-compose BUNDLE.tar.gz POLICY_PROXY_DOMAIN [--fo
 policy_domain=${2:?usage: hermes-import-compose BUNDLE.tar.gz POLICY_PROXY_DOMAIN [--force]}
 hermes_home=/home/hermes/.hermes
 
-if [ -f "$hermes_home/config.yaml" ] && [ "${3:-}" != --force ]; then
-  echo "$hermes_home already has a config.yaml; pass --force to overwrite it" >&2
+# /etc/hermes/hermes.env marks an imported or restored VM (the installer may
+# write a default config.yaml on its own).
+if [ -f /etc/hermes/hermes.env ] && [ "${3:-}" != --force ]; then
+  echo "this VM already has Hermes's data; pass --force to overwrite it" >&2
   exit 1
 fi
 systemctl stop hermes.service audio-router.service
@@ -33,10 +35,14 @@ tar -xzf "$bundle" -C "$work"
 rsync -a "$work/data/" "$hermes_home/"
 # The container's gateway leaves these behind; the new gateway makes its own.
 rm -f "$hermes_home/gateway.pid" "$hermes_home/gateway.sock"
-chown -R hermes:hermes /home/hermes
+chown -R hermes:hermes "$hermes_home"
 
 install -d -m 0700 /etc/hermes /etc/hermes/audio-router
-install -m 0600 "$work/secrets/hermes.env" /etc/hermes/hermes.env
+# hermes.service sets these for the VM, and an EnvironmentFile would
+# override them.
+grep -vE '^(HOME|HERMES_HOME|PATH|XDG_RUNTIME_DIR|DOCKER_HOST|HERMES_UID|HERMES_GID)=' \
+  "$work/secrets/hermes.env" > /etc/hermes/hermes.env
+chmod 0600 /etc/hermes/hermes.env
 install -m 0600 "$work/secrets/router_key" /etc/hermes/audio-router/router_key
 install -m 0600 "$work/secrets/deepinfra_api_key" /etc/hermes/audio-router/deepinfra_api_key
 install -m 0644 "$work/audio-router/router.py" /opt/audio-router/router.py

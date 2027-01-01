@@ -4,6 +4,7 @@
 Description=Apply the Hermes VM's provisioning disk
 After=network-online.target cloud-final.service
 Wants=network-online.target
+RequiresMountsFor=/mnt/hermes-guest
 Before=hermes.service audio-router.service hermes-backup.service
 
 [Service]

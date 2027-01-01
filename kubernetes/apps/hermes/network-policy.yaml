@@ -43,9 +43,10 @@ spec:
 # The VM may use cluster DNS and the internet (web tools, package installs,
 # backups to B2), but not the LAN or other Pods. On the tailnet it reaches
 # server-1's Caddy for the AI policy proxy's HTTPS hostname, as Email Assist
-# does (COMPOSE_HOST_ADDRESS from cluster-settings), and the speech servers
-# audio-router uses (ports 8000 and 8001). No other tailnet HTTPS site: an
-# agent that browses should not reach the private sites.
+# does (COMPOSE_HOST_ADDRESS), and the speech server's ports 8000 and 8001
+# (SPEECH_HOST_ADDRESS), both from cluster-settings. That Caddy also serves
+# server-1's other private sites, so those stay reachable behind their own
+# sign-ins; the cluster's sites and every other tailnet host are not.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -75,7 +76,7 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     - to:
-        - ipBlock: {cidr: 100.64.0.0/10}
+        - ipBlock: {cidr: "${SPEECH_HOST_ADDRESS}/32"}
       ports:
         - {protocol: TCP, port: 8000}
         - {protocol: TCP, port: 8001}

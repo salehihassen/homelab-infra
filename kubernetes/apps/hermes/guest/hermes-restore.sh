@@ -9,7 +9,7 @@
 set -euo pipefail
 
 snapshot=${1:-latest}
-secrets=/mnt/hermes-backup
+secrets=/root/hermes-backup
 work=/var/lib/hermes-backup
 target=/var/lib/hermes-restore
 stage=$work/sqlite
@@ -26,6 +26,7 @@ restic snapshots --host hermes --tag hermes --latest 3
 systemctl stop hermes.service audio-router.service
 
 rm -rf "$target"
+trap 'rm -rf "$target"' EXIT
 restic restore "$snapshot" --host hermes --tag hermes --target "$target"
 
 # Files first, then each database's consistent copy over the file, without
@@ -38,15 +39,16 @@ if [ -d "$target$stage" ]; then
   while IFS= read -r -d '' copy; do
     db=${copy#"$target$stage"}
     rm -f "$db-wal" "$db-shm" "$db-journal"
-    install -D -m 0644 "$copy" "$db"
+    install -D -o hermes -g hermes -m 0600 "$copy" "$db"
   done < <(find "$target$stage" -type f -print0)
 fi
 rm -f /home/hermes/.hermes/gateway.pid /home/hermes/.hermes/gateway.sock
 
-chown -R hermes:hermes /home/hermes
+# restic restores owners, so only Hermes's own tree is reset; rootless
+# Docker's data keeps its subordinate IDs.
+chown -R hermes:hermes /home/hermes/.hermes
 chown -R root:root /etc/hermes
 chmod -R go-rwx /etc/hermes
-rm -rf "$target"
 
 systemctl start audio-router.service hermes.service
 systemctl --no-pager --lines=5 status hermes.service || true

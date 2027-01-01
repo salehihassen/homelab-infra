@@ -27,7 +27,7 @@ tools get a real machine:
 | Node | the one labelled `homelab.example/hermes=true` (server-4 to start; server-5 is the fallback) |
 | Disk | `hermes-root`, 30 GiB, `local-retain` on that node |
 | Backups | restic to a dedicated B2 bucket, 03:00 and 15:00 (`hermes-backup.timer`) |
-| Inputs created by hand | node label; Secrets `hermes/hermes-ssh-keys` and `hermes/hermes-backup`; DNS records |
+| Inputs created by hand | node label; Secrets `hermes/hermes-ssh-keys` and `hermes/hermes-backup`; `SPEECH_HOST_ADDRESS` in `cluster-settings`; DNS records |
 
 ## The VM
 
@@ -43,9 +43,12 @@ tools get a real machine:
   (`evictionStrategy: None`); it starts again when its node returns.
 - **Network:** the VM's Pod forwards only SSH (from virt-api, for `virtctl
   ssh`/`scp`) and port 9120 (from the Envoy proxies). It may reach cluster
-  DNS, the internet, server-1's Caddy on 443 (the AI policy proxy's HTTPS
-  hostname, `COMPOSE_HOST_ADDRESS`), and tailnet ports 8000 and 8001 (the
-  speech servers). It can't reach the LAN, other Pods, or other tailnet sites.
+  DNS, the internet, server-1's Caddy on 443 (`COMPOSE_HOST_ADDRESS`, for the
+  AI policy proxy's HTTPS hostname), and the speech server's ports 8000 and
+  8001 (`SPEECH_HOST_ADDRESS`). It can't reach the LAN, other Pods, the
+  cluster's sites or other tailnet hosts. server-1's Caddy also serves that
+  host's other private sites, so the agent can reach those, each behind its own
+  sign-in. Closing that needs the policy proxy on a listener of its own.
 - **Users:** `ubuntu` (SSH keys from `hermes-ssh-keys`, sudo) for you;
   `hermes` (uid 1001, no sudo) runs Hermes and its Docker daemon. Hermes's
   data is in `/home/hermes/.hermes`, its environment in `/etc/hermes`.
@@ -53,7 +56,8 @@ tools get a real machine:
 ### How it is provisioned
 
 cloud-init mounts two read-only disks, the `hermes-guest` ConfigMap
-(`kubernetes/apps/hermes/guest/`) and the `hermes-backup` Secret, and runs
+(`kubernetes/apps/hermes/guest/`) at `/mnt/hermes-guest` and the
+`hermes-backup` Secret at `/root/hermes-backup` (root only), and runs
 `provision.sh`. It installs the packages (Bot Desktop, Chromium's libraries,
 restic, rootless Docker from Docker's repository with its signing key
 checked), sets up rootless Docker for `hermes`, installs Hermes v0.23.6 from
@@ -87,7 +91,9 @@ Bump `hermes_commit` and `installer_sha256` there for the next new VM.
    ```
    Write the values into 0600 files and remove them afterwards; keep them out
    of shell history.
-3. **Node:** `kubectl label node <server-4> homelab.example/hermes=true`.
+3. **Node and settings:** `kubectl label node <server-4> homelab.example/hermes=true`,
+   and add `SPEECH_HOST_ADDRESS` (the speech server's tailnet IPv4 address) to the
+   `flux-system/cluster-settings` Secret.
 4. **Start:** remove `suspend: true` from `clusters/private-home/hermes.yaml`
    in a pull request. After the merge CDI imports the disk (a few minutes), the
    VM boots and provisions itself (about 15 minutes). Follow it with
@@ -99,6 +105,7 @@ Bump `hermes_commit` and `installer_sha256` there for the next new VM.
 On server-1, with the Compose project stopped so its databases are closed:
 
 ```bash
+umask 077    # the bundle holds every Hermes secret
 cd /opt/hermes && docker compose stop
 b="$(mktemp -d)"; mkdir -p "$b/secrets" "$b/audio-router"
 cp -a data "$b/data"
@@ -114,18 +121,18 @@ Then copy it in and import it (the domain is `POLICY_PROXY_DOMAIN` from
 `cluster-settings`):
 
 ```bash
-virtctl scp -n hermes hermes-bundle.tar.gz ubuntu@vm/hermes:/tmp/
+virtctl scp -n hermes hermes-bundle.tar.gz ubuntu@vm/hermes:hermes-bundle.tar.gz
 virtctl ssh -n hermes ubuntu@vm/hermes
-sudo hermes-import-compose /tmp/hermes-bundle.tar.gz <policy proxy domain>
-sudo hermes-backup          # the first snapshot
-shred -u /tmp/hermes-bundle.tar.gz
+sudo hermes-import-compose ~/hermes-bundle.tar.gz <policy proxy domain>
+shred -u ~/hermes-bundle.tar.gz
+sudo systemctl start hermes-backup    # the first snapshot
 ```
 
 The import rewrites three Compose-only addresses in every `config.yaml`: the
 policy proxy moves to its HTTPS hostname, audio-router to `127.0.0.1:8000`, and
 `dashboard.trusted_proxies` from Docker's bridge to the KubeVirt masquerade
-gateway and the Pod range. Delete the bundle on server-1 too: it holds every
-Hermes secret.
+gateway and the Pod range. The bundle goes to `ubuntu`'s home, which the
+`hermes` user can't read. Delete it on server-1 too (`shred -u`).
 
 Then point `hermes.PRIVATE_ZONE`'s A and AAAA records at the ingress nodes'
 Tailscale addresses ([gateway.md](gateway.md), "Adding a site"), check the
@@ -159,20 +166,31 @@ months, and prunes and checks 5% of the data on Sunday mornings. Each success
 writes the time to `/var/lib/hermes-backup/last-success`.
 
 Check it with `journalctl -u hermes-backup` and that file, and once a quarter
-restore into a recreated VM (below).
+restore into a recreated VM (below). The timer only runs once the VM has
+Hermes's data (`/etc/hermes/hermes.env`), so a rebuilt VM never uploads an
+empty snapshot that would become the latest.
 
 ### Restoring after losing the node or the disk
 
-1. Move the label: `kubectl label node <server-4> homelab.example/hermes-`
+1. Hold Flux and stop the VM, so nothing recreates it on the old disk:
+   ```bash
+   flux suspend kustomization hermes
+   virtctl stop -n hermes hermes
+   # When the node is gone, its Pods never report back:
+   kubectl -n hermes delete vmi hermes --force --grace-period=0 --ignore-not-found
+   kubectl -n hermes delete pod -l kubevirt.io=virt-launcher --force --grace-period=0
+   ```
+2. Move the label: `kubectl label node <server-4> homelab.example/hermes-`
    (if it still answers) and `kubectl label node <server-5> homelab.example/hermes=true`.
-2. Drop the old disk's claim so the VM gets a new one:
-   `kubectl -n hermes delete vmi hermes --force --grace-period=0` (when its node
-   is gone) and `kubectl -n hermes delete dv hermes-root`. The old volume's data
-   stays on the old node (`local-retain`); delete its PersistentVolume once you
-   no longer need it.
-3. The VM controller recreates `hermes-root` from the template on the new node,
-   and the VM boots and provisions itself as on the first start.
-4. Restore: `virtctl ssh -n hermes ubuntu@vm/hermes`, then
+3. Drop the old disk's claim. CDI may already have removed the DataVolume after
+   the first import, leaving the claim owned by the VM:
+   `kubectl -n hermes delete dv,pvc hermes-root --ignore-not-found`. The old
+   volume's data stays on the old node (`local-retain`); delete its
+   PersistentVolume once you no longer need it.
+4. Start again: `flux resume kustomization hermes` puts `runStrategy: Always`
+   back, the VM controller recreates `hermes-root` from the template on the new
+   node, and the VM boots and provisions itself as on the first start.
+5. Restore: `virtctl ssh -n hermes ubuntu@vm/hermes`, then
    `sudo hermes-restore` (or `sudo hermes-restore <snapshot ID>`).
 
 About 20 to 30 minutes in all. The site's DNS doesn't change: the gateway
@@ -187,11 +205,15 @@ of the data:
   hermes user, from Hermes's terminal tool.
 - [ ] The Bot Desktop starts and the web app shows it (the code describes the
   Hermes Desktop viewer and browser tabs); `computer_use` and the headed browser
-  act on it.
+  act on it. Ubuntu 24.04 confines unprivileged user namespaces, which
+  Chromium's sandbox uses; it may need an AppArmor profile like rootlesskit's.
+- [ ] `ls -l /root/hermes-backup` shows mode 0400 files, and `sudo -u hermes
+  cat /root/hermes-backup/restic-password` fails.
 - [ ] Hermes sees the Envoy proxies' addresses within `trusted_proxies`
   (sign-in works and logs show the client address).
 - [ ] The VM reaches the speech servers on 8000 and 8001 through the tailnet
   (tailnet ACLs allow the node), and the voice relay's WebSocket stays up through
-  Envoy for a long session.
+  Envoy for a long, quiet session (Envoy's stream idle timeout may need a
+  `ClientTrafficPolicy`).
 - [ ] A backup, then `hermes-restore` into a freshly recreated VM, brings back
   every profile's sessions and memory.

@@ -15,14 +15,17 @@ spec:
     - name: kubevirt-config
     - name: cdi-config
     - name: envoy-gateway
+    # The local-retain StorageClass.
+    - name: postgres
   interval: 10m
   retryInterval: 1m
   # The first start imports the root disk and installs everything on it.
   timeout: 30m
   path: ./kubernetes/apps/hermes
   sourceRef: {kind: GitRepository, name: flux-system}
-  # PRIVATE_ZONE for the HTTPRoute, COMPOSE_HOST_ADDRESS for the egress to
-  # server-1's AI policy proxy.
+  # PRIVATE_ZONE for the HTTPRoute; COMPOSE_HOST_ADDRESS and
+  # SPEECH_HOST_ADDRESS for the egress to server-1's AI policy proxy and to
+  # the speech server.
   postBuild:
     substituteFrom:
       - kind: Secret

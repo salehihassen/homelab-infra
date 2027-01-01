@@ -27,7 +27,8 @@ exec > >(tee -a "$state/provision.log") 2>&1
 echo "== provision $(date -Is)"
 
 mountpoint -q "$guest" || mount "$guest"
-mountpoint -q /mnt/hermes-backup || mount /mnt/hermes-backup || echo "warning: no hermes-backup disk; backups will fail"
+chmod 0700 /root
+mountpoint -q /root/hermes-backup || mount /root/hermes-backup || echo "warning: no hermes-backup disk; backups will fail"
 
 digest="$(cd "$guest" && sha256sum -- * | sha256sum | cut -d' ' -f1)"
 if [ "${1:-}" != --force ] && [ "$(cat "$state/applied" 2>/dev/null)" = "$digest" ]; then
@@ -36,14 +37,20 @@ if [ "${1:-}" != --force ] && [ "$(cat "$state/applied" 2>/dev/null)" = "$digest
 fi
 
 export DEBIAN_FRONTEND=noninteractive
+# Downloads go to a root-only directory, not a fixed name in /tmp that
+# another user could create first.
+dl="$(mktemp -d)"
+trap 'rm -rf "$dl"' EXIT
+apt-get update
+apt-get install -y --no-install-recommends gnupg curl ca-certificates
 
 # Docker's apt repository, for rootless Docker.
 install -d -m 0755 /etc/apt/keyrings
 if [ ! -s /etc/apt/keyrings/docker.asc ]; then
-  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /tmp/docker.asc
-  grep -q "^fpr:::::::::${docker_key_fingerprint}:" <<< "$(gpg --show-keys --with-colons /tmp/docker.asc)" \
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$dl/docker.asc"
+  grep -q "^fpr:::::::::${docker_key_fingerprint}:" <<< "$(gpg --show-keys --with-colons "$dl/docker.asc")" \
     || { echo "Docker's signing key has an unexpected fingerprint" >&2; exit 1; }
-  install -m 0644 /tmp/docker.asc /etc/apt/keyrings/docker.asc
+  install -m 0644 "$dl/docker.asc" /etc/apt/keyrings/docker.asc
 fi
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -79,7 +86,7 @@ zram-size = ram / 2
 compression-algorithm = zstd
 EOF
 systemctl daemon-reload
-systemctl start systemd-zram-setup@zram0.service || true
+systemctl start dev-zram0.swap || true
 
 # The runtime user. No sudo: packages come from this script, not from Hermes.
 if ! id "$user" >/dev/null 2>&1; then
@@ -133,10 +140,13 @@ as_user systemctl --user enable --now docker.service
 # A later `hermes update` moves the checkout; this only installs a missing one.
 if [ ! -x "$hermes_home/hermes-agent/.hermes/bin/hermes" ]; then
   curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/${hermes_commit}/scripts/install.sh" \
-    -o /tmp/hermes-install.sh
-  printf '%s  %s\n' "$installer_sha256" /tmp/hermes-install.sh | sha256sum --check --strict
-  chmod 0644 /tmp/hermes-install.sh
-  as_user bash /tmp/hermes-install.sh --commit "$hermes_commit" \
+    -o "$dl/install.sh"
+  printf '%s  %s\n' "$installer_sha256" "$dl/install.sh" | sha256sum --check --strict
+  # The installer runs as hermes, from a copy hermes can read but not change.
+  install -d -m 0755 "$dl/hermes"
+  install -m 0644 "$dl/install.sh" "$dl/hermes/install.sh"
+  chmod 0755 "$dl"
+  as_user bash "$dl/hermes/install.sh" --commit "$hermes_commit" \
     --dir "$hermes_home/hermes-agent" --hermes-home "$hermes_home" \
     --non-interactive --no-gateway-service
 fi
@@ -148,7 +158,7 @@ if [ ! -x /opt/audio-router/.venv/bin/python ]; then
   python3 -m venv /opt/audio-router/.venv
   /opt/audio-router/.venv/bin/pip install --no-cache-dir aiohttp==3.12.15
 fi
-install -d -m 0700 /etc/hermes /etc/hermes/audio-router
+install -d -m 0700 /etc/hermes /etc/hermes/audio-router /var/lib/hermes-backup
 
 # Scripts and units from this disk.
 for script in hermes-backup.sh hermes-restore.sh hermes-import-compose.sh; do

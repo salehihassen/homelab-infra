@@ -454,7 +454,7 @@ def check_twenty():
 # sets postBuild (names and addresses only).
 CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}", "${DOCKER_HUB_REGISTRY}")
 ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${POSTGRES_BACKUP_BUCKET}", "${POSTGRES_BACKUP_ENDPOINT}",
-                    "${COMPOSE_HOST_ADDRESS}", "${POLICY_PROXY_DOMAIN}")
+                    "${COMPOSE_HOST_ADDRESS}", "${POLICY_PROXY_DOMAIN}", "${SPEECH_HOST_ADDRESS}")
 
 
 @cache
