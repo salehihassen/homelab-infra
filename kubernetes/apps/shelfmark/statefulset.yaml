@@ -25,8 +25,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
       terminationGracePeriodSeconds: 60
       containers:
@@ -55,8 +53,9 @@ spec:
             - {name: config, mountPath: /config}
             - {name: ingest, mountPath: /books}
             - {name: library, mountPath: /calibre-library, readOnly: true}
-            # Directory mount preserves SQLite locking and visibility of WAL
-            # files/account changes; Shelfmark opens app.db read-only.
+            # Directory mount retains sidecars and replaced database inodes.
+            # Current CWA uses DELETE journaling; recheck read-only auth if
+            # that changes (see the runbook's WAL/checkpoint caveat).
             - {name: cwa-auth, mountPath: /auth, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: home, mountPath: /home/shelfmark}
