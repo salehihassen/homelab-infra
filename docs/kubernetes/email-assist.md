@@ -130,8 +130,7 @@ The cluster role gets a new password; server-1's stays as it is.
    `email_assist`.
 
 5. Start the app with a follow-up change that removes `suspend: true` from
-   `email-assist` in `kubernetes/clusters/private-home/apps.yaml`, and its
-   dependency on `postgres`, which is Ready only while every instance is.
+   `email-assist` in `kubernetes/clusters/private-home/apps.yaml`.
    `flux resume` alone doesn't last: the next reconciliation of that file
    suspends it again. Once Flux has applied it, test through each ingress
    node before changing DNS:
@@ -139,6 +138,8 @@ The cluster role gets a new password; server-1's stays as it is.
    ```bash
    curl --resolve email-assist.<zone>:443:<node-tailscale-ip> https://email-assist.<zone>/health
    ```
+
+   For a node's IPv6 address, bracket it: `...:443:[<address>]`.
 
    Then point `email-assist` at the ingress nodes with its own A and AAAA
    records ([gateway.md](gateway.md#adding-a-site)), sign in, and refresh
@@ -149,9 +150,15 @@ PostgreSQL as the pre-move copy, until a separate change removes them.
 
 ## Rolling back
 
-Until that change, the Compose copy can take over again: suspend Flux's
-`email-assist` Kustomization (once `suspend` is gone from Git, this lasts)
-and scale the Deployment to 0, point DNS back at server-1, and
-`docker compose start email-assist-imap-socket email-assist`.
+Until that change, the Compose copy can take over again:
+
+1. Suspend Flux's `email-assist` Kustomization (once `suspend` is gone from
+   Git, this lasts) and scale the Deployment to 0. Wait until its Pod is
+   gone, so the two copies never index at once.
+2. Delete `email-assist`'s own A and AAAA records, so the zone's wildcard
+   points it at server-1 again.
+3. On server-1, from `<repo checkout>/hosts/server-1`:
+   `docker compose start email-assist-imap-socket email-assist`.
+
 Mail scored in the cluster after the move is then missing from server-1's
 copy until the app rescans it.
