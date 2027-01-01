@@ -53,7 +53,7 @@ spec:
             - {name: config, mountPath: /config}
             - {name: ingest, mountPath: /books}
             - {name: library, mountPath: /calibre-library, readOnly: true}
-            # Directory mount retains sidecars and replaced database inodes.
+            # Directory mount keeps sidecars and sees database replacements.
             # Current CWA uses DELETE journaling; recheck read-only auth if
             # that changes (see the runbook's WAL/checkpoint caveat).
             - {name: cwa-auth, mountPath: /auth, readOnly: true}
