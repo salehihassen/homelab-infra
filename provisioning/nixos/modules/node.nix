@@ -96,6 +96,24 @@ in
       openFirewall = true;
     };
 
+    # A node that hangs reboots itself instead of waiting for someone at its
+    # power button; its disk unlocks unattended (unlock.nix). systemd pets the
+    # hardware watchdog, and a kernel lockup panics, then reboots after 10s
+    # (the kubelet sets the same once K3s runs). The panic's log is kept in
+    # EFI pstore and archived to /var/lib/systemd/pstore on the next boot.
+    systemd.settings.Manager = {
+      RuntimeWatchdogSec = "30s";
+      RebootWatchdogSec = "10min";
+    };
+    # On server-4 (Intel NUC 11) systemd otherwise picks intel_oc_wdt, which
+    # didn't reset a crashed node; iTCO_wdt is then the only watchdog.
+    boot.blacklistedKernelModules = [ "intel_oc_wdt" ];
+    boot.kernel.sysctl = {
+      "kernel.panic" = 10;
+      "kernel.softlockup_panic" = 1;
+      "kernel.hardlockup_panic" = 1;
+    };
+
     time.timeZone = lib.mkDefault "UTC";
     zramSwap.enable = true;
     services.fstrim.enable = true;
