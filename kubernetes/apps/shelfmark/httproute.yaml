@@ -1,0 +1,24 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: shelfmark
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "shelfmark.${PRIVATE_ZONE}"
+  rules:
+    - timeouts: {request: 600s}
+      backendRefs:
+        - {name: shelfmark, port: 8084}
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - Tailscale-User-Login
+              - Tailscale-User-Name
+              - Tailscale-User-Profile-Pic
+              - Tailscale-App-Capabilities
+              - Tailscale-Headers-Info

@@ -1,5 +1,8 @@
 # Calibre-Web Automated on the NAS node
 
+[Shelfmark](shelfmark.md) provides a separate requests/download UI, delivering
+finished books into CWA's Books ingest folder with shared CWA credentials.
+
 `kubernetes/apps/calibre-web` runs [Calibre-Web Automated](https://github.com/crocodilestick/Calibre-Web-Automated)
 (CWA) over the NAS's existing Calibre library, at `books.${PRIVATE_ZONE}`
 through the cluster's Gateway, so it's reachable from the tailnet only.
