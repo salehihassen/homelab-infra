@@ -60,12 +60,11 @@ working and gain the added tools. Connect at
 the harness's secret store.
 
 Clients see the tool names with a `grafana-` prefix, such as
-`grafana-search_dashboards`. Verify that the key lists only the six Grafana
-tools above, searches dashboards, queries Prometheus for `up` and performs a short Loki query. Try a guessed write
-tool (`grafana-update_dashboard`) and the generic API tool
-(`grafana-grafana_api_request`). Both calls must fail. Check that requests
-without a key and with a toy group key fail, and that the new key cannot
-access either toy group.
+`grafana-search_dashboards`. Verify that the key lists only the six Grafana tools above, searches
+dashboards, queries Prometheus for `up` and performs a short Loki query. Try
+a guessed write tool (`grafana-update_dashboard`) and the generic API tool
+(`grafana-grafana_api_request`). Both calls must fail, as must requests
+without a key.
 
 ## Rotate or roll back
 

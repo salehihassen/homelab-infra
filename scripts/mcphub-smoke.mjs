@@ -5,7 +5,6 @@ import { Client, StreamableHTTPClientTransport, SSEClientTransport }
   from '/app/dist/clients/mcpSdkClient.js';
 
 const base = 'http://127.0.0.1:3000';
-assert.deepEqual(fs.readdirSync('/run/mcphub-secrets').sort(), ['reader-token', 'writer-token']);
 const reader = fs.readFileSync('/run/mcphub-secrets/reader-token', 'utf8').trim();
 const writer = fs.readFileSync('/run/mcphub-secrets/writer-token', 'utf8').trim();
 const initial = 'Hello from the disposable MCP';
@@ -113,7 +112,6 @@ for (const [label, mode, sse] of [
     await write.client.close();
   }
 }
-const settings = JSON.parse(fs.readFileSync('/app/data/mcp_settings.json', 'utf8'));
-assert(settings.bearerKeys.every(key => key.tokenHash && !key.token));
-assert(!JSON.stringify(settings).includes(reader) && !JSON.stringify(settings).includes(writer));
+const settings = fs.readFileSync('/app/data/mcp_settings.json', 'utf8');
+assert(!settings.includes(reader) && !settings.includes(writer));
 console.log('Raw harness tokens are absent from writable settings.');

@@ -95,9 +95,11 @@ the operator's verified `core."user"` row with `"canAccessFullAdminPanel"=true`;
 multi-workspace mode does not grant instance admin automatically.
 Worker probes check process identity only; Redis queue state is outside the existing backups.
 
-## MCPHub pilot
+## MCPHub
 
-The private-home [MCPHub pilot](../docs/kubernetes/mcphub.md) uses a
-Deployment with a dedicated database in the shared PostgreSQL cluster, a toy stdio MCP
-and separate read-only/read-write harness keys. Flux reconciles the pilot
-behind the private Gateway. Only scoped MCP and SSE paths are routed.
+The private-home [MCPHub](../docs/kubernetes/mcphub.md) uses a Deployment
+with a dedicated database in the shared PostgreSQL cluster. Each harness has
+its own key to the `homelab-read` group, served by the read-only
+[Grafana](../docs/kubernetes/grafana-mcp.md) and
+[Kubernetes](../docs/kubernetes/kubernetes-mcp.md) connectors. Flux reconciles
+it behind the private Gateway, which routes only that group's path.

@@ -1,4 +1,4 @@
-# A single process seeds the database on first boot. Only scratch data is local.
+# MCPHub seeds an empty database on first boot. Only scratch data is local.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,14 +29,24 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mcphub
-          image: samanhappy/mcphub:1.3.15@sha256:f7fc765d6f8a70647ed8cbd9a94194f9afbf44a80beaa947579ddd5bb0b28f0b
+          image: samanhappy/mcphub:1.4.4@sha256:ddd761da053afc783160f7dc380a4743c66daa799dd1fa41d81429e6245d1d1e
           # Bypass the image's npm-configuring entrypoint. No Corepack/npm
-          # bootstrap or writable installation tree is needed.
+          # setup or writable installation tree is needed.
           command: [/bin/sh, -ec]
           args:
             - |
               umask 077
-              node /etc/mcphub/bootstrap.cjs /etc/mcphub/settings.json /app/data/mcp_settings.json /run/mcphub-secrets
+              # MCPHub would start with a malformed key and fail later, and would
+              # log a generated password in place of an empty one.
+              node -e '
+                const { MCPHUB_CREDENTIAL_ENCRYPTION_KEY: key = "", ADMIN_PASSWORD: password = "", JWT_SECRET: jwt = "" } = process.env;
+                const raw = Buffer.from(key, "base64");
+                if (raw.length !== 32 || raw.toString("base64") !== key ||
+                    password.trim().length < 32 || jwt.trim().length < 32 || password.trim() === jwt.trim()) {
+                  console.error("Supply a base64 32-byte encryption key and two distinct secrets of 32+ characters");
+                  process.exit(1);
+                }'
+              cp /etc/mcphub/settings.json /app/data/mcp_settings.json
               exec node dist/index.js
           env:
             - {name: NODE_ENV, value: production}
@@ -84,19 +94,11 @@ spec:
             timeoutSeconds: 5
           volumeMounts:
             - {name: config, mountPath: /etc/mcphub, readOnly: true}
-            - {name: harness-keys, mountPath: /run/mcphub-secrets, readOnly: true}
             - {name: runtime, mountPath: /app/data}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config
           configMap: {name: mcphub-config}
-        - name: harness-keys
-          secret:
-            secretName: mcphub-bootstrap
-            defaultMode: 0440
-            items:
-              - {key: reader-token, path: reader-token}
-              - {key: writer-token, path: writer-token}
         - name: runtime
           emptyDir: {medium: Memory, sizeLimit: 64Mi}
         - name: tmp
