@@ -1,10 +1,11 @@
 # Grafana MCP
 
 One in-cluster Grafana connector serves the `homelab-read` group on the
-existing MCPHub. The connector uses a Grafana Viewer service account and
+existing MCPHub, next to the [Kubernetes connector](kubernetes-mcp.md). The connector uses a Grafana Viewer service account and
 disables write tools and the generic API proxy. The group narrows the tools
 further. Loki log results can contain prompts and tool output, so issue this
-group's keys only to harnesses authorized to read that data.
+group's keys only to harnesses authorized to read that data. A group key can
+use every tool in the group, from both connectors.
 
 ## Activate
 
@@ -32,16 +33,17 @@ management API. On server-1, keep a loopback-only port-forward open:
 kubectl --context private-home -n mcphub port-forward --address 127.0.0.1 service/mcphub 3300:3000
 ```
 
-Then run the registration script with one name per harness:
+Then run the registration script, with a name for each harness that needs a
+new key:
 
 ```sh
-python3 scripts/mcphub-register-grafana.py <harness> [<harness> ...]
+python3 scripts/mcphub-register-homelab.py [<harness> ...]
 ```
 
 It stops unless the live `activityLog.storeToolPayload` is `false`, so log
 results stay out of PostgreSQL and its backups. It adds a Streamable HTTP
-server named `grafana` and a private `homelab-read` group limited to these
-tools, with no prompts or resources:
+server for each connector and a private `homelab-read` group with no prompts
+or resources. From Grafana the group gets only these tools:
 
 - `search_dashboards`
 - `get_dashboard_summary`
@@ -51,14 +53,15 @@ tools, with no prompts or resources:
 - `list_loki_label_names`
 
 Each harness gets a personal bearer key scoped to that group's ID, saved as
-`/opt/mcphub/credentials/homelab-read-<harness>-token`. Reruns check existing
-objects and never replace them. Connect at
+`/opt/mcphub/credentials/homelab-read-<harness>-token`. Reruns add a
+connector the group lacks and otherwise only check, so existing keys keep
+working and gain the added tools. Connect at
 `https://mcphub.<PRIVATE_ZONE>/mcp/homelab-read` with the matching key from
 the harness's secret store.
 
 Clients see the tool names with a `grafana-` prefix, such as
-`grafana-search_dashboards`. Verify that the key lists only the six tools, searches dashboards, queries
-Prometheus for `up` and performs a short Loki query. Try a guessed write
+`grafana-search_dashboards`. Verify that the key lists only the six Grafana
+tools above, searches dashboards, queries Prometheus for `up` and performs a short Loki query. Try a guessed write
 tool (`grafana-update_dashboard`) and the generic API tool
 (`grafana-grafana_api_request`). Both calls must fail. Check that requests
 without a key and with a toy group key fail, and that the new key cannot
@@ -66,13 +69,22 @@ access either toy group.
 
 ## Rotate or roll back
 
-Before the Grafana token expires, replace the Secret's `viewer-token` from
-a new token file, restart the connector Deployment, repeat the query checks,
-then revoke the old Grafana token. To withdraw access, revoke the group
-keys and remove the group and server in MCPHub.
+The current token expires on 2027-12-30. Grafana exports no expiry metric, so
+the `GrafanaMcpTokenExpiring` alert fires from a fixed date three weeks
+earlier. To rotate, create a second token on the same service account and
+write it to a new private file. Replace the Secret's `viewer-token`, restart
+the connector Deployment, repeat the query checks, then revoke the old token.
+Move the alert's date in `kubernetes/apps/prometheus/prometheus-rules.yml`
+and its test in the same PR.
 
-To retire the connector, also suspend its Flux Kustomization and scale the
-Deployment to zero. Remove its exact HTTPRoute path and the
+To withdraw one harness's access, revoke its key in MCPHub. The group, its
+keys and its route also serve the Kubernetes connector, so remove those only
+when retiring both.
+
+To retire this connector, remove its entry from
+`scripts/mcphub-register-homelab.py`, then the `grafana` server from the
+group and from MCPHub. Suspend its Flux Kustomization and scale the
+Deployment to zero. Remove the `GrafanaMcpTokenExpiring` alert and the
 `mcphub-to-grafana-mcp` and `grafana-mcp-to-grafana` network policies from
 Git. Flux does not prune here, so once the `mcphub` and `grafana`
 Kustomizations have applied that revision, delete what is left:

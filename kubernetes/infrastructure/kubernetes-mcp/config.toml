@@ -1,0 +1,35 @@
+# RBAC (rbac.yaml) is the access boundary. These settings only narrow the tools.
+port = "8080"
+metrics_port = "9090"
+stateless = true
+cluster_provider_strategy = "in-cluster"
+# Always act as this Pod's ServiceAccount, never as a caller's token.
+cluster_auth_mode = "kubeconfig"
+
+read_only = true
+toolsets = ["core"]
+enabled_tools = [
+  "events_list",
+  "namespaces_list",
+  "nodes_top",
+  "pods_get",
+  "pods_list",
+  "pods_list_in_namespace",
+  "pods_top",
+  "resources_get",
+  "resources_list",
+]
+
+# Keep one oversized list from filling the Pod's memory or a client's context.
+max_in_flight = 8
+max_result_bytes = 1048576
+
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "Secret"
+
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "ConfigMap"

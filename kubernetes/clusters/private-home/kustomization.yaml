@@ -10,6 +10,7 @@ resources:
   - mcphub.yaml
   - grafana.yaml
   - grafana-mcp.yaml
+  - kubernetes-mcp.yaml
   - loki.yaml
   - prometheus.yaml
   - log-collector.yaml

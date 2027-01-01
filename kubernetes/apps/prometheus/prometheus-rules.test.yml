@@ -1342,6 +1342,43 @@
           "exp_alerts": []
         }
       ]
+    },
+    {
+      "name": "Grafana MCP token warning stays quiet before its date",
+      "interval": "1h",
+      "start_timestamp": 1828306800,
+      "input_series": [],
+      "alert_rule_test": [
+        {
+          "eval_time": "59m",
+          "alertname": "GrafanaMcpTokenExpiring",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "Grafana MCP token warning fires from its date",
+      "interval": "1h",
+      "start_timestamp": 1828306800,
+      "input_series": [],
+      "alert_rule_test": [
+        {
+          "eval_time": "1h",
+          "alertname": "GrafanaMcpTokenExpiring",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "alertname": "GrafanaMcpTokenExpiring",
+                "stack": "ai-observability",
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "The Grafana MCP token expires on 2027-12-30; rotate it before then"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

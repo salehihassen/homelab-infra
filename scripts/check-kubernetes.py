@@ -263,7 +263,8 @@ def check_stateless(where, doc):
           f"or give the reason in a {LOCAL_STATE_EXEMPTION} annotation")
 
 
-def check_workload_folder(path):
+def check_workload_folder(path, api_client=None):
+    """Check an app folder. Only the workload labelled `api_client` may use the Kubernetes API."""
     docs = render(path)
     namespaces = {d["metadata"]["namespace"] for d in docs if d["metadata"].get("namespace")}
     for ns in namespaces:
@@ -281,7 +282,10 @@ def check_workload_folder(path):
         if doc["kind"] == "Service":
             check(doc["spec"].get("type", "ClusterIP") == "ClusterIP", f"{where}: Services stay ClusterIP")
         if doc["kind"] in POD_WORKLOADS:
-            check_pod(where, pod_spec(doc), long_running=doc["kind"] in LONG_RUNNING,
+            pod = pod_spec(doc)
+            if api_client and label(doc) == api_client:
+                pod = pod | {"automountServiceAccountToken": False}
+            check_pod(where, pod, long_running=doc["kind"] in LONG_RUNNING,
                       root_init=bool(annotation(doc, ROOT_INIT_EXEMPTION)))
         check_stateless(where, doc)
     # Pod Security admission backs these rules up: restricted, or baseline
@@ -367,6 +371,38 @@ def check_infrastructure_images(path):
                 images.append((label(config), provider["rateLimitDeployment"]["container"]["image"]))
     for where, image in images:
         check(DIGEST.search(image), f"{path} {where}: pin {image} by digest")
+
+
+# Kinds whose objects can hold credentials, or that describe access itself.
+MCP_HIDDEN_KINDS = {"secrets", "configmaps", "serviceaccounts", "challenges", "orders"}
+MCP_HIDDEN_GROUPS = re.compile(r"(^|\.)(kubevirt\.io|acme\.cert-manager\.io|rbac\.authorization\.k8s\.io)$")
+
+
+def check_kubernetes_mcp(docs):
+    """AI harnesses read the cluster through this Pod, so its role must stay read-only."""
+    where = "Kubernetes MCP"
+    roles, bindings = of_kind(docs, "ClusterRole"), of_kind(docs, "ClusterRoleBinding")
+    check([r["metadata"]["name"] for r in roles] == ["kubernetes-mcp"] and not of_kind(docs, "Role")
+          and len(bindings) == 1 and not of_kind(docs, "RoleBinding"),
+          f"{where}: one ClusterRole and one ClusterRoleBinding, nothing else")
+    for role in roles:
+        check("aggregationRule" not in role and role.get("rules"), f"{where}: list the rules, never aggregate roles")
+        for rule in role.get("rules") or []:
+            resources, groups = set(rule.get("resources", [])), set(rule.get("apiGroups", []))
+            check(set(rule["verbs"]) <= {"get", "list"} and "nonResourceURLs" not in rule,
+                  f"{where}: allow only get and list")
+            check("*" not in resources | groups, f"{where}: name every kind, no wildcards")
+            check(not resources & MCP_HIDDEN_KINDS and not any(MCP_HIDDEN_GROUPS.search(g) for g in groups)
+                  and not any("/" in r for r in resources),
+                  f"{where}: no credentials, access rules, VMs or subresources such as pods/exec")
+    for binding in bindings:
+        check(binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+                                     "name": "kubernetes-mcp"}
+              and binding.get("subjects") == [{"kind": "ServiceAccount", "name": "kubernetes-mcp",
+                                               "namespace": "kubernetes-mcp"}],
+              f"{where}: bind only its own role to its own ServiceAccount")
+    check([pod_spec(d).get("serviceAccountName") for d in of_kind(docs, "Deployment")] == ["kubernetes-mcp"],
+          f"{where}: run one Deployment as its own ServiceAccount")
 
 
 def check_twenty():
@@ -476,6 +512,9 @@ def main():
     for path in ("kubernetes/databases/postgres", "kubernetes/databases/private-home-postgres"):
         check_postgres(path)
     check_twenty()
+    connector = "kubernetes/infrastructure/kubernetes-mcp"
+    check_workload_folder(connector, api_client="Deployment/kubernetes-mcp")
+    check_kubernetes_mcp(render(connector))
     for path in folders("kubernetes/infrastructure"):
         check_infrastructure_images(path)
     for entry in sorted((ROOT / "kubernetes").rglob("kustomization.yaml")):
