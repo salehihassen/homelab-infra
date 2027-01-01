@@ -104,6 +104,15 @@ spec:
               app.kubernetes.io/name: email-assist
       ports:
         - {protocol: TCP, port: 8000}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: hermes
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hermes
+      ports:
+        - {protocol: TCP, port: 9120}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

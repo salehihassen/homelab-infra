@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Hermes's data to B2 (restic)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/home/hermes/.hermes/config.yaml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hermes-backup
+Nice=10
+IOSchedulingClass=idle

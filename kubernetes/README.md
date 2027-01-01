@@ -40,6 +40,10 @@ how Flux Operator, Flux and Mission Control fit together.
   with database `email_assist` in the cluster's PostgreSQL; it still reaches
   server-1's AI policy proxy and Proton Bridge over the tailnet.
   Setup: [email-assist.md](../docs/kubernetes/email-assist.md).
+- `apps/hermes`: private-home's Hermes Agent in its own KubeVirt VM, with a
+  persistent root disk that CDI (`infrastructure/cdi`, `cdi-config`) fills from
+  an image, a Bot Desktop and rootless Docker, backed up to B2 every 12 hours.
+  Setup: [hermes.md](../docs/kubernetes/hermes.md).
 - `infrastructure/flux-operator`: rendered, pinned Flux Operator 0.62.1 chart
   with its read-only Mission Control UI and private-access policy.
 - `infrastructure/cert-manager`, `cert-manager-porkbun`, `envoy-gateway` and

@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Provision the Hermes VM (docs/kubernetes/hermes.md). Runs as root from
+# cloud-init on the first boot, then from hermes-provision.service on every
+# boot, and does nothing when this disk's files have not changed since the
+# last successful run. Safe to run again by hand.
+#
+# It installs the packages, rootless Docker for the hermes user, Hermes at a
+# pinned commit and the systemd units. It never writes Hermes's data: that
+# arrives through hermes-import-compose.sh or hermes-restore.sh.
+set -euo pipefail
+
+guest=/mnt/hermes-guest
+state=/var/lib/hermes-provision
+user=hermes
+uid=1001
+home=/home/$user
+hermes_home=$home/.hermes
+# Hermes v0.23.6. Later releases come through `hermes update` on the VM, or
+# by bumping these two for new VMs.
+hermes_commit=a6d60eda2aa6d0bf59189a79647ca8e35600a141
+installer_sha256=8d965a522cc93defb2690c3928591fb0a2a8b85e8ed727efe385cf868a89068a
+# Docker's release signing key (https://docs.docker.com/engine/install/ubuntu/).
+docker_key_fingerprint=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+
+mkdir -p "$state"
+exec > >(tee -a "$state/provision.log") 2>&1
+echo "== provision $(date -Is)"
+
+mountpoint -q "$guest" || mount "$guest"
+mountpoint -q /mnt/hermes-backup || mount /mnt/hermes-backup || echo "warning: no hermes-backup disk; backups will fail"
+
+digest="$(cd "$guest" && sha256sum -- * | sha256sum | cut -d' ' -f1)"
+if [ "${1:-}" != --force ] && [ "$(cat "$state/applied" 2>/dev/null)" = "$digest" ]; then
+  echo "already applied $digest"
+  exit 0
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+
+# Docker's apt repository, for rootless Docker.
+install -d -m 0755 /etc/apt/keyrings
+if [ ! -s /etc/apt/keyrings/docker.asc ]; then
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /tmp/docker.asc
+  grep -q "^fpr:::::::::${docker_key_fingerprint}:" <<< "$(gpg --show-keys --with-colons /tmp/docker.asc)" \
+    || { echo "Docker's signing key has an unexpected fingerprint" >&2; exit 1; }
+  install -m 0644 /tmp/docker.asc /etc/apt/keyrings/docker.asc
+fi
+# shellcheck source=/dev/null
+. /etc/os-release
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
+  > /etc/apt/sources.list.d/docker.list
+
+apt-get update
+packages=(
+  # Backups and Hermes's installer
+  sqlite3 restic git curl ca-certificates xz-utils unzip libatomic1 rsync
+  # Compressed swap
+  systemd-zram-generator
+  # Rootless Docker
+  docker-ce docker-ce-cli containerd.io docker-ce-rootless-extras docker-buildx-plugin
+  docker-compose-plugin uidmap dbus-user-session slirp4netns
+  # Hermes's Bot Desktop (bots/desktop/runtime.py PACKAGES["apt"])
+  tigervnc-standalone-server xfce4-panel xfwm4 xfdesktop4 xfce4-settings xfce4-terminal
+  dbus-x11 x11-xserver-utils x11-utils x11-xkb-utils xauth fonts-dejavu-core
+  # Libraries Hermes's own Chromium needs
+  libnss3 libatk-bridge2.0-0t64 libgbm1 libasound2t64 libxkbcommon0 libxcomposite1
+  libxdamage1 libxrandr2 libpango-1.0-0 libcups2t64 fonts-liberation
+  # audio-router
+  python3-venv ffmpeg
+)
+apt-get install -y --no-install-recommends "${packages[@]}"
+# Only the hermes user's rootless daemon runs; no root Docker daemon.
+systemctl disable --now docker.service docker.socket containerd.service 2>/dev/null || true
+
+# Compressed swap in RAM: half the VM's memory, zstd.
+cat > /etc/systemd/zram-generator.conf <<'EOF'
+[zram0]
+zram-size = ram / 2
+compression-algorithm = zstd
+EOF
+systemctl daemon-reload
+systemctl start systemd-zram-setup@zram0.service || true
+
+# The runtime user. No sudo: packages come from this script, not from Hermes.
+if ! id "$user" >/dev/null 2>&1; then
+  useradd --create-home --uid "$uid" --shell /bin/bash "$user"
+fi
+grep -q "^$user:" /etc/subuid || usermod --add-subuids 100000-165535 "$user"
+grep -q "^$user:" /etc/subgid || usermod --add-subgids 100000-165535 "$user"
+
+# Ubuntu 24.04 confines unprivileged user namespaces; rootlesskit needs one.
+cat > /etc/apparmor.d/usr.bin.rootlesskit <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+"/usr/bin/rootlesskit" flags=(unconfined) {
+  userns,
+
+  include if exists <local/usr.bin.rootlesskit>
+}
+EOF
+apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
+
+# Let rootless containers take CPU and IO limits (memory and pids work by
+# default), and cap everything the hermes user's systemd starts, its Docker
+# containers included, so a sandbox can't starve Hermes.
+install -d /etc/systemd/system/user@.service.d "/etc/systemd/system/user-$uid.slice.d"
+cat > /etc/systemd/system/user@.service.d/delegate.conf <<'EOF'
+[Service]
+Delegate=cpu cpuset io memory pids
+EOF
+cat > "/etc/systemd/system/user-$uid.slice.d/limits.conf" <<'EOF'
+[Slice]
+MemoryHigh=1280M
+MemoryMax=1536M
+EOF
+systemctl daemon-reload
+
+# Rootless Docker under the hermes user's systemd, running without a login.
+loginctl enable-linger "$user"
+systemctl start "user@$uid.service"
+for _ in $(seq 30); do [ -S "/run/user/$uid/bus" ] && break; sleep 1; done
+as_user() {
+  runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"
+}
+if [ ! -f "$home/.config/systemd/user/docker.service" ]; then
+  as_user dockerd-rootless-setuptool.sh install
+fi
+as_user systemctl --user enable --now docker.service
+
+# Hermes, from its installer at the pinned commit (checked before it runs).
+# A later `hermes update` moves the checkout; this only installs a missing one.
+if [ ! -x "$hermes_home/hermes-agent/.hermes/bin/hermes" ]; then
+  curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/${hermes_commit}/scripts/install.sh" \
+    -o /tmp/hermes-install.sh
+  printf '%s  %s\n' "$installer_sha256" /tmp/hermes-install.sh | sha256sum --check --strict
+  chmod 0644 /tmp/hermes-install.sh
+  as_user bash /tmp/hermes-install.sh --commit "$hermes_commit" \
+    --dir "$hermes_home/hermes-agent" --hermes-home "$hermes_home" \
+    --non-interactive --no-gateway-service
+fi
+
+# audio-router: its code and settings arrive with the import, its Python
+# environment comes from here.
+install -d -m 0755 /opt/audio-router
+if [ ! -x /opt/audio-router/.venv/bin/python ]; then
+  python3 -m venv /opt/audio-router/.venv
+  /opt/audio-router/.venv/bin/pip install --no-cache-dir aiohttp==3.12.15
+fi
+install -d -m 0700 /etc/hermes /etc/hermes/audio-router
+
+# Scripts and units from this disk.
+for script in hermes-backup.sh hermes-restore.sh hermes-import-compose.sh; do
+  install -m 0755 "$guest/$script" "/usr/local/sbin/${script%.sh}"
+done
+for unit in hermes.service audio-router.service hermes-backup.service hermes-backup.timer hermes-provision.service; do
+  install -m 0644 "$guest/$unit" "/etc/systemd/system/$unit"
+done
+systemctl daemon-reload
+systemctl enable hermes-provision.service hermes-backup.timer hermes.service audio-router.service
+systemctl start hermes-backup.timer
+# Both start only once the import or a restore has put their files in place.
+# --no-block: at boot this runs from a unit ordered before them.
+systemctl start --no-block audio-router.service hermes.service
+
+echo "$digest" > "$state/applied"
+echo "== provisioned $digest"

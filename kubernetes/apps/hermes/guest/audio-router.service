@@ -1,0 +1,28 @@
+# audio-router (speech-to-text and text-to-speech in front of the speech
+# servers), on loopback only. Its code and settings come with the import.
+[Unit]
+Description=Hermes audio-router
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/audio-router/router.py
+ConditionPathExists=/etc/hermes/audio-router.env
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/hermes/audio-router.env
+Environment=HOST=127.0.0.1
+Environment=PORT=8000
+# The key files the env file points at, readable by this service only.
+LoadCredential=router_key:/etc/hermes/audio-router/router_key
+LoadCredential=deepinfra_api_key:/etc/hermes/audio-router/deepinfra_api_key
+ExecStart=/opt/audio-router/.venv/bin/python -u /opt/audio-router/router.py
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

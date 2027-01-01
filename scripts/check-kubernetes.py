@@ -483,6 +483,7 @@ def export_schemas(directory):
                            "kubernetes/infrastructure/flux-operator/operator.yaml",
                            "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
                            "kubernetes/infrastructure/kubevirt/operator.yaml",
+                           "kubernetes/infrastructure/cdi/operator.yaml",
                            "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]
             for d in yaml.safe_load_all((ROOT / path).read_text())]
     docs += yaml.safe_load_all(download(*HELM_CONTROLLER_CRDS))

@@ -5,6 +5,7 @@ resources:
   - flux-instance.yaml
   - apps.yaml
   - kubevirt.yaml
+  - hermes.yaml
   - gateway.yaml
   - databases.yaml
   - mcphub.yaml

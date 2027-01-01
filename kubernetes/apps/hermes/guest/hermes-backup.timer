@@ -1,0 +1,11 @@
+# Every 12 hours. Persistent catches up after the VM was off at the time.
+[Unit]
+Description=Back up Hermes every 12 hours
+
+[Timer]
+OnCalendar=*-*-* 03,15:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

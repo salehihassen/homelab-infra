@@ -71,6 +71,9 @@ spec:
               - kubernetes/infrastructure/kubevirt
               - kubernetes/infrastructure/kubevirt-config
               - kubernetes/apps/vms
+              - kubernetes/infrastructure/cdi
+              - kubernetes/infrastructure/cdi-config
+              - kubernetes/apps/hermes
               - kubernetes/infrastructure/cert-manager
               - kubernetes/infrastructure/cert-manager-porkbun
               - kubernetes/infrastructure/envoy-gateway

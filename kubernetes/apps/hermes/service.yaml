@@ -1,0 +1,13 @@
+# Hermes's web app and gateway inside the VM. KubeVirt labels the VM's
+# launcher Pod with the template's labels.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes
+spec:
+  selector:
+    app.kubernetes.io/name: hermes
+  ports:
+    - name: http
+      port: 9120
+      targetPort: 9120

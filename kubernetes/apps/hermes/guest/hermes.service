@@ -1,0 +1,35 @@
+# Hermes's gateway and web app (port 9120), as the hermes user. Its Bot
+# Desktop, browser and tool processes run in this service's cgroup, under its
+# memory cap; Docker sandboxes run in the user's slice, under theirs.
+[Unit]
+Description=Hermes Agent gateway
+After=network-online.target audio-router.service user@1001.service
+Wants=network-online.target
+# Nothing to run until hermes-import-compose or hermes-restore has put the
+# data in place.
+ConditionPathExists=/home/hermes/.hermes/config.yaml
+ConditionPathExists=/etc/hermes/hermes.env
+
+[Service]
+User=hermes
+Group=hermes
+WorkingDirectory=/home/hermes
+EnvironmentFile=/etc/hermes/hermes.env
+Environment=HOME=/home/hermes
+Environment=HERMES_HOME=/home/hermes/.hermes
+Environment=XDG_RUNTIME_DIR=/run/user/1001
+Environment=DOCKER_HOST=unix:///run/user/1001/docker.sock
+Environment=PATH=/home/hermes/.local/bin:/home/hermes/.hermes/hermes-agent/.hermes/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/hermes/.hermes/hermes-agent/.hermes/bin/hermes gateway run
+Restart=on-failure
+RestartSec=10
+# Let SQLite and open turns finish; the VM's grace period is longer.
+TimeoutStopSec=90
+KillMode=mixed
+MemoryHigh=2G
+MemoryMax=2560M
+TasksMax=2048
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

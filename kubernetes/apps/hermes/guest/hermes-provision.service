@@ -1,0 +1,15 @@
+# Re-applies the hermes-guest disk at boot (a no-op when it hasn't changed),
+# so a Git change to the scripts or units reaches the VM at its next restart.
+[Unit]
+Description=Apply the Hermes VM's provisioning disk
+After=network-online.target cloud-final.service
+Wants=network-online.target
+Before=hermes.service audio-router.service hermes-backup.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /mnt/hermes-guest/provision.sh
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target
