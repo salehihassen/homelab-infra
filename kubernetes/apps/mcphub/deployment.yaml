@@ -42,7 +42,7 @@ spec:
                 const { MCPHUB_CREDENTIAL_ENCRYPTION_KEY: key = "", ADMIN_PASSWORD: password = "", JWT_SECRET: jwt = "" } = process.env;
                 const raw = Buffer.from(key, "base64");
                 if (raw.length !== 32 || raw.toString("base64") !== key ||
-                    password.trim().length < 32 || jwt.trim().length < 32 || password === jwt) {
+                    password.trim().length < 32 || jwt.trim().length < 32 || password.trim() === jwt.trim()) {
                   console.error("Supply a base64 32-byte encryption key and two distinct secrets of 32+ characters");
                   process.exit(1);
                 }'

@@ -109,7 +109,9 @@ with tempfile.TemporaryDirectory(prefix="mcphub-smoke-") as directory:
         # Malformed credentials must stop startup before MCPHub runs.
         for variable, value in (("MCPHUB_CREDENTIAL_ENCRYPTION_KEY", env["MCPHUB_CREDENTIAL_ENCRYPTION_KEY"] + "\n"),
                                 ("MCPHUB_CREDENTIAL_ENCRYPTION_KEY", env["MCPHUB_CREDENTIAL_ENCRYPTION_KEY"][:-1]),
-                                ("ADMIN_PASSWORD", ""), ("JWT_SECRET", env["ADMIN_PASSWORD"])):
+                                ("MCPHUB_CREDENTIAL_ENCRYPTION_KEY", base64.b64encode(secrets.token_bytes(16)).decode()),
+                                ("ADMIN_PASSWORD", ""), ("JWT_SECRET", ""),
+                                ("JWT_SECRET", env["ADMIN_PASSWORD"] + "\n")):
             refused = subprocess.run(
                 ["docker", "run", "--rm", "--network", "none", "--env-file", str(envfile),
                  "--env", f"{variable}={value}", "--entrypoint", container["command"][0], container["image"],
