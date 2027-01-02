@@ -135,3 +135,25 @@ spec:
         name: cluster-settings
   prune: false
   wait: true
+---
+# Single-instance book requests/downloads, delivering to CWA's Books inbox.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: shelfmark
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: envoy-gateway
+    - name: calibre-web
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  path: ./kubernetes/apps/shelfmark
+  sourceRef: {kind: GitRepository, name: flux-system}
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true

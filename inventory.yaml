@@ -51,6 +51,11 @@ kubernetes:
         urls: [books.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: server-3's Calibre library, ingest and config folders, as local PersistentVolumes (docs/kubernetes/calibre-web.md)
+      shelfmark:
+        urls: [shelfmark.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: server-3's /opt/shelfmark, CWA Books ingest folder and read-only library/account database; Secret shelfmark/shelfmark-api (docs/kubernetes/shelfmark.md)
+        backup: experimental; inactive plan on server-3, no new recurring backup
       postgres:
         urls: []
         exposure: []   # ClusterIP only

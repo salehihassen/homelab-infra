@@ -79,6 +79,7 @@ spec:
               - kubernetes/apps/quotes
               - kubernetes/apps/email-assist
               - kubernetes/apps/calibre-web
+              - kubernetes/apps/shelfmark
               - kubernetes/apps/mcphub
               - kubernetes/apps/grafana
               - kubernetes/apps/grafana-mcp

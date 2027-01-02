@@ -1,0 +1,99 @@
+# One instance on the NAS; no HA. CWA alone writes the Calibre library.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shelfmark
+spec:
+  replicas: 1
+  serviceName: shelfmark
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shelfmark
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shelfmark
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        homelab.example/cluster: private-home
+        homelab.example/nas: "true"
+      tolerations:
+        - {key: homelab.example/nas, operator: Equal, value: "true", effect: NoSchedule}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: shelfmark
+          image: ghcr.io/calibrain/shelfmark:v1.9.2@sha256:c6f900b9170754a5c50abca3ef33c0ba5cf08378640ac7daa6e9bc66719b3f91
+          env:
+            - {name: TZ, value: America/New_York}
+            - {name: ENABLE_LOGGING, value: "false"}
+            - {name: AUTH_METHOD, value: cwa}
+            - {name: CWA_DB_PATH, value: /auth/app.db}
+            - {name: SESSION_COOKIE_SECURE, value: "true"}
+            - name: SHELFMARK_API_KEY
+              valueFrom:
+                secretKeyRef: {name: shelfmark-api, key: api-key}
+            - {name: CALIBRE_WEB_URL, value: "https://books.${PRIVATE_ZONE}"}
+            - {name: LIBRARY_CHECK_CALIBRE_ENABLED, value: "true"}
+            - {name: CALIBRE_LIBRARY_DB_PATH, value: /calibre-library/metadata.db}
+            - {name: BOOKS_OUTPUT_MODE, value: folder}
+            - {name: INGEST_DIR, value: /books}
+            # Native request scheduler; Hardcover account sync stays opt-in.
+            - {name: HARDCOVER_SYNC_INTERVAL, value: "1"}
+            - {name: HARDCOVER_SYNC_INTERVAL_UNIT, value: hours}
+          ports:
+            - {name: http, containerPort: 8084}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: ingest, mountPath: /books}
+            - {name: library, mountPath: /calibre-library, readOnly: true}
+            # Directory mount keeps sidecars and sees database replacements.
+            # Current CWA uses DELETE journaling; recheck read-only auth if
+            # that changes (see the runbook's WAL/checkpoint caveat).
+            - {name: cwa-auth, mountPath: /auth, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: home, mountPath: /home/shelfmark}
+            - {name: shm, mountPath: /dev/shm}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "2", memory: 3Gi}
+          startupProbe:
+            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 5
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        - name: config
+          persistentVolumeClaim: {claimName: config}
+        - name: ingest
+          persistentVolumeClaim: {claimName: ingest}
+        - name: library
+          persistentVolumeClaim: {claimName: library, readOnly: true}
+        - name: cwa-auth
+          persistentVolumeClaim: {claimName: cwa-auth, readOnly: true}
+        - name: tmp
+          emptyDir: {sizeLimit: 5Gi}
+        - name: home
+          emptyDir: {sizeLimit: 1Gi}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}

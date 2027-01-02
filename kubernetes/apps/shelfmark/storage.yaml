@@ -1,0 +1,117 @@
+# Namespace-scoped aliases of NAS folders; CWA remains the sole library writer.
+# Only the Books inbox is writable. Retain never deletes existing files.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: shelfmark-config
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: shelfmark, name: config}
+  local:
+    path: /opt/shelfmark/config
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: config
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: shelfmark-config
+  resources:
+    requests: {storage: 5Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: shelfmark-ingest
+spec:
+  capacity: {storage: 10Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: shelfmark, name: ingest}
+  local:
+    path: /mnt/pool/share/books-ingest/Books
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ingest
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: shelfmark-ingest
+  resources:
+    requests: {storage: 10Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: shelfmark-library
+spec:
+  capacity: {storage: 100Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: shelfmark, name: library}
+  local:
+    path: /mnt/pool/share/books
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: library
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: shelfmark-library
+  resources:
+    requests: {storage: 100Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: shelfmark-cwa-auth
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: shelfmark, name: cwa-auth}
+  local:
+    path: /opt/calibre-web-automated
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: homelab.example/nas, operator: In, values: ["true"]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cwa-auth
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: shelfmark-cwa-auth
+  resources:
+    requests: {storage: 5Gi}
