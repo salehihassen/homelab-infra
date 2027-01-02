@@ -1,0 +1,34 @@
+# Hermes Agent in its own KubeVirt VM, moved from server-1's Compose
+# (docs/kubernetes/hermes.md). Suspended until its data has moved: started
+# empty, the VM provisions itself and waits for the import, but the route
+# would point at a Hermes with no account. A follow-up change removes
+# suspend; `flux resume` alone would be undone by the next reconciliation
+# of this file. Label the VM's node and create the hermes Secrets first.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: hermes
+  namespace: flux-system
+spec:
+  suspend: true
+  dependsOn:
+    - name: kubevirt-config
+    - name: cdi-config
+    - name: envoy-gateway
+    # The local-retain StorageClass.
+    - name: postgres
+  interval: 10m
+  retryInterval: 1m
+  # The first start imports the root disk and installs everything on it.
+  timeout: 30m
+  path: ./kubernetes/apps/hermes
+  sourceRef: {kind: GitRepository, name: flux-system}
+  # PRIVATE_ZONE for the HTTPRoute; COMPOSE_HOST_ADDRESS and
+  # SPEECH_HOST_ADDRESS for the egress to server-1's AI policy proxy and to
+  # the speech server.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-settings
+  prune: false
+  wait: true

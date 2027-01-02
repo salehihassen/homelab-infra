@@ -1,0 +1,13 @@
+[Unit]
+Description=Back up Hermes's data to B2 (restic)
+After=network-online.target
+Wants=network-online.target
+# Only once an import or restore has run, so a rebuilt VM never uploads an
+# empty snapshot that would become the latest.
+ConditionPathExists=/etc/hermes/hermes.env
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hermes-backup
+Nice=10
+IOSchedulingClass=idle

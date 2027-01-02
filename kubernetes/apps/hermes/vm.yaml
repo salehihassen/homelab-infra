@@ -1,0 +1,112 @@
+# Hermes Agent in a VM of its own, with a persistent root disk: Hermes runs
+# there as a systemd service, with a Bot Desktop for computer use and browser
+# tools, and rootless Docker for the sandboxes it starts
+# (docs/kubernetes/hermes.md).
+#
+# The disk is a local-retain volume on the node labelled
+# homelab.example/hermes=true, so the VM runs only there. Twice a day the
+# guest backs up Hermes's data to B2 with restic; after losing that node, a
+# new VM on another node restores the latest snapshot (the runbook in the doc).
+# Needs, created by hand: the node label, and Secrets hermes-ssh-keys (SSH
+# public keys) and hermes-backup (restic repository, password and B2 key).
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: hermes
+  annotations:
+    homelab.example/local-state-exemption: >-
+      Hermes keeps SQLite databases and files on local disk and allows one
+      writer only, so it cannot move between nodes while it runs. The guest
+      backs them up to B2 every 12 hours; recovery on another node restores
+      the latest snapshot into a new VM.
+spec:
+  runStrategy: Always
+  dataVolumeTemplates:
+    # Filled once from the KubeVirt project's Debian 13 (trixie) cloud image,
+    # pinned by digest, then kept: packages and Hermes live on it.
+    - metadata:
+        name: hermes-root
+      spec:
+        source:
+          registry:
+            url: docker://quay.io/containerdisks/debian@sha256:3218fb46ce5696fec1b1409dde8787c395eb4feae37872d76171f619fdbe0a7d
+        storage:
+          storageClassName: local-retain
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 30Gi
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hermes
+    spec:
+      nodeSelector:
+        homelab.example/vms: "true"
+        homelab.example/hermes: "true"
+      # The disk can't follow the VM to another node, so a drain shuts the
+      # VM down instead of trying to migrate it.
+      evictionStrategy: None
+      # Time for Hermes to stop cleanly after an ACPI shutdown.
+      terminationGracePeriodSeconds: 180
+      domain:
+        cpu:
+          cores: 4
+        memory:
+          guest: 4Gi
+        devices:
+          disks:
+            - name: root
+              disk: {bus: virtio}
+              bootOrder: 1
+            - name: cloudinit
+              disk: {bus: virtio}
+            # Read-only disks the guest mounts by serial.
+            - name: guest
+              serial: hermes-guest
+              disk: {bus: virtio}
+            - name: backup
+              serial: hermes-backup
+              disk: {bus: virtio}
+          interfaces:
+            - name: default
+              masquerade: {}
+              # Only these ports are forwarded into the guest.
+              ports:
+                - {name: ssh, port: 22}
+                - {name: http, port: 9120}
+      networks:
+        - name: default
+          pod: {}
+      accessCredentials:
+        - sshPublicKey:
+            source:
+              secret:
+                secretName: hermes-ssh-keys
+            propagationMethod:
+              noCloud: {}
+      volumes:
+        - name: root
+          dataVolume:
+            name: hermes-root
+        - name: guest
+          configMap:
+            name: hermes-guest
+        - name: backup
+          secret:
+            secretName: hermes-backup
+        - name: cloudinit
+          cloudInitNoCloud:
+            # Runs once, on the first boot. Later boots re-apply the guest
+            # ConfigMap through hermes-provision.service.
+            userData: |
+              #cloud-config
+              hostname: hermes
+              ssh_pwauth: false
+              mounts:
+                - [/dev/disk/by-id/virtio-hermes-guest, /mnt/hermes-guest, iso9660, "ro,nofail", "0", "0"]
+                # Under /root (mode 0700), so only root reaches the backup
+                # credentials; overriderockperm applies mode= to a Rock Ridge ISO.
+                - [/dev/disk/by-id/virtio-hermes-backup, /root/hermes-backup, iso9660, "ro,nofail,overriderockperm,uid=0,gid=0,mode=0400,dmode=0500", "0", "0"]
+              runcmd:
+                - [bash, /mnt/hermes-guest/provision.sh]

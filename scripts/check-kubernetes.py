@@ -454,7 +454,7 @@ def check_twenty():
 # sets postBuild (names and addresses only).
 CLUSTER_SETTINGS = ("${GIT_REPOSITORY_URL}", "${CONTAINER_REGISTRY}", "${DOCKER_HUB_REGISTRY}")
 ROUTING_SETTINGS = ("${PRIVATE_ZONE}", "${POSTGRES_BACKUP_BUCKET}", "${POSTGRES_BACKUP_ENDPOINT}",
-                    "${COMPOSE_HOST_ADDRESS}", "${POLICY_PROXY_DOMAIN}")
+                    "${COMPOSE_HOST_ADDRESS}", "${POLICY_PROXY_DOMAIN}", "${SPEECH_HOST_ADDRESS}")
 
 
 @cache
@@ -483,6 +483,7 @@ def export_schemas(directory):
                            "kubernetes/infrastructure/flux-operator/operator.yaml",
                            "kubernetes/infrastructure/cloudnative-pg/operator.yaml",
                            "kubernetes/infrastructure/kubevirt/operator.yaml",
+                           "kubernetes/infrastructure/cdi/operator.yaml",
                            "kubernetes/schemas/kubevirt-1.10.0-virtualmachine-crd.yaml"]
             for d in yaml.safe_load_all((ROOT / path).read_text())]
     docs += yaml.safe_load_all(download(*HELM_CONTROLLER_CRDS))

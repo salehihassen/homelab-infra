@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# operator.yaml comes from scripts/render-cdi.sh.
+resources:
+  - operator.yaml
+images:
+  - name: quay.io/kubevirt/cdi-operator
+    newTag: v1.67.0@sha256:9341a4f3651429063b1206821bc94f86335f424a7fa228c26d2f59d0b1245f94
+patches:
+  # Deleting the CRD deletes the CDI install it describes. CRD descriptions
+  # also contain literal ${...} text.
+  - target:
+      kind: CustomResourceDefinition
+    patch: |-
+      - op: add
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1prune
+        value: disabled
+      - op: add
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1substitute
+        value: disabled

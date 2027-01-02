@@ -1,0 +1,118 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# The cluster's Envoy proxies (kubernetes/infrastructure/gateway) reach the
+# web app, and virt-api reaches SSH for `virtctl ssh` and `virtctl scp`.
+# `virtctl vnc` and `virtctl console` go through virt-handler on the node,
+# not the network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hermes
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+      ports:
+        - {protocol: TCP, port: 9120}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kubevirt
+          podSelector:
+            matchLabels:
+              kubevirt.io: virt-api
+      ports:
+        - {protocol: TCP, port: 22}
+---
+# The VM may use cluster DNS and the internet (web tools, package installs,
+# backups to B2), but not the LAN or other Pods. On the tailnet it reaches
+# server-1's Caddy for the AI policy proxy's HTTPS hostname, as Email Assist
+# does (COMPOSE_HOST_ADDRESS), and the speech server's ports 8000 and 8001
+# (SPEECH_HOST_ADDRESS), both from cluster-settings. That Caddy also serves
+# server-1's other private sites, so those stay reachable behind their own
+# sign-ins; the cluster's sites and every other tailnet host are not.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hermes
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16]
+    - to:
+        - ipBlock: {cidr: "${COMPOSE_HOST_ADDRESS}/32"}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock: {cidr: "${SPEECH_HOST_ADDRESS}/32"}
+      ports:
+        - {protocol: TCP, port: 8000}
+        - {protocol: TCP, port: 8001}
+---
+# CDI's import Pod fills the root disk once, pulling the image from its
+# registry. CDI's controller reads its progress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cdi-importer
+spec:
+  podSelector:
+    matchLabels:
+      app: containerized-data-importer
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cdi
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}

@@ -1,0 +1,32 @@
+# hermes.${PRIVATE_ZONE} through the cluster's Gateway
+# (kubernetes/infrastructure/gateway). Hermes has its own sign-in; its voice
+# relay and Bot Desktop viewer use WebSockets, which Envoy passes through.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hermes
+spec:
+  parentRefs:
+    - name: internal
+      namespace: envoy-gateway-system
+      sectionName: https
+  hostnames:
+    - "hermes.${PRIVATE_ZONE}"
+  rules:
+    # An agent turn streams its reply for as long as it runs, often minutes.
+    - timeouts:
+        request: "0s"
+      backendRefs:
+        - name: hermes
+          port: 9120
+      filters:
+        # Identity headers that Tailscale Serve sets; nothing in front of
+        # Hermes vouches for them.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - Tailscale-User-Login
+              - Tailscale-User-Name
+              - Tailscale-User-Profile-Pic
+              - Tailscale-App-Capabilities
+              - Tailscale-Headers-Info

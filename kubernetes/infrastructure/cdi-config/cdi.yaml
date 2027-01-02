@@ -1,0 +1,24 @@
+# The CDI install itself, which cdi-operator rolls out (API, controller,
+# upload proxy). CDI fills a VM's disk from an image once, when the disk is
+# created, so a VM can keep a persistent root disk (docs/kubernetes/hermes.md).
+# Its own CRD, so it applies after the operator's Kustomization is ready.
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: CDI
+metadata:
+  name: cdi
+spec:
+  config:
+    featureGates:
+      # Fill a disk only once the VM that uses it is scheduled, on that VM's
+      # node, as local-retain volumes require.
+      - HonorWaitForFirstConsumer
+  imagePullPolicy: IfNotPresent
+  # Refuse to uninstall while disks it manages still exist.
+  uninstallStrategy: BlockUninstallIfWorkloadsExist
+  infra:
+    nodeSelector:
+      kubernetes.io/os: linux
+  # Import Pods run on the VM nodes, where the disks live.
+  workload:
+    nodeSelector:
+      homelab.example/vms: "true"

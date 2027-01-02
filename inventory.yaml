@@ -51,6 +51,12 @@ kubernetes:
         urls: [books.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: server-3's Calibre library, ingest and config folders, as local PersistentVolumes (docs/kubernetes/calibre-web.md)
+      hermes:
+        urls: [hermes.PRIVATE_ZONE]
+        exposure: [tailnet]
+        inputs: KubeVirt VM on the node labelled homelab.example/hermes (root disk local-retain); Secrets hermes/hermes-ssh-keys and hermes/hermes-backup; SPEECH_HOST_ADDRESS in cluster-settings; data imported from server-1's /opt/hermes (docs/kubernetes/hermes.md)
+        backup: restic from inside the VM to vms/hermes/ in the VMs' shared B2 bucket every 12 hours
+        status: Flux Kustomization suspended until the data has moved from server-1
       postgres:
         urls: []
         exposure: []   # ClusterIP only
