@@ -83,8 +83,11 @@ Discord alerts.
 
 ## Object storage inputs
 
-Use a dedicated private Backblaze B2 bucket and a dedicated app key scoped
-to that bucket. The bucket must be reachable when server-1 is down. Give
+Loki keeps everything under the prefix `loki/` of the cluster's private
+Backblaze B2 bucket, which other backups share under their own prefixes
+(`vms/<vm>/` for the VMs). Use a dedicated app key scoped to that bucket and,
+once the objects have moved, to the file name prefix `loki/` (no leading
+slash, with the trailing one). The bucket must be reachable when server-1 is down. Give
 the key listing, read, write and delete permissions. Configure the bucket lifecycle to remove hidden
 versions with `daysFromHidingToDeleting` (for example, 1 day) and leave
 `daysFromUploadingToHiding` unset so Loki controls when live objects expire.
@@ -96,9 +99,9 @@ protected files with these keys:
 
 | Key | Value |
 | --- | --- |
-| `LOKI_S3_ENDPOINT` | B2 S3 HTTPS endpoint |
+| `LOKI_S3_ENDPOINT` | B2 S3 HTTPS endpoint (no longer read: the config builds `s3.<region>.backblazeb2.com`) |
 | `LOKI_S3_REGION` | Region from that endpoint |
-| `LOKI_S3_BUCKET` | Dedicated log bucket name |
+| `LOKI_S3_BUCKET` | The cluster's shared bucket name |
 | `LOKI_S3_ACCESS_KEY_ID` | Application key ID |
 | `LOKI_S3_SECRET_ACCESS_KEY` | Application key |
 
@@ -174,3 +177,21 @@ The final archives are on the NAS, and the old data directories remain under
 `/opt/observability/data` until the owner removes them. When removing `grafana`,
 also remove its `paths` and `sqlite` entries from
 `hosts/server-1/observability/backup.yaml`, or the nightly backup fails.
+
+## Moving Loki's objects under `loki/`
+
+Loki used to write to the bucket's root (`fake/` for chunks, `index/` and
+`deletion-markers/`). To move an existing store under the prefix, with the
+cluster on the commit that adds `storage_prefix: loki`:
+
+1. `flux suspend kustomization loki`, then
+   `kubectl -n loki scale statefulset loki --replicas=0` and wait for the Pods
+   to stop. Each ships its index on the way down; unflushed chunks stay in its
+   WAL. Collectors buffer and replay afterwards.
+2. Copy the three folders server-side, with Loki's key:
+   `rclone copy b2:<bucket>/<folder> b2:<bucket>/loki/<folder>` for `fake`,
+   `index` and `deletion-markers`, then `rclone check` each pair.
+3. `flux resume kustomization loki`. The Pods start on the new config, replay
+   their WALs and write only under `loki/`.
+4. Query logs from before the move, and list the root to see nothing new
+   arrives there. Then `rclone purge` the three root folders.

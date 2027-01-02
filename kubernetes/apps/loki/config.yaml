@@ -46,14 +46,20 @@ schema_config:
         prefix: index_
         period: 24h
 
+# Everything Loki writes lives under loki/ in the bucket, which other
+# backups share under their own prefixes. Only the thanos-io/objstore client
+# supports a prefix. Its endpoint is a host name, built from the region.
 storage_config:
-  aws:
-    endpoint: ${LOKI_S3_ENDPOINT}
-    region: ${LOKI_S3_REGION}
-    bucketnames: ${LOKI_S3_BUCKET}
-    s3forcepathstyle: true
-    access_key_id: ${LOKI_S3_ACCESS_KEY_ID}
-    secret_access_key: ${LOKI_S3_SECRET_ACCESS_KEY}
+  use_thanos_objstore: true
+  object_store:
+    storage_prefix: loki
+    s3:
+      endpoint: s3.${LOKI_S3_REGION}.backblazeb2.com
+      region: ${LOKI_S3_REGION}
+      bucket_name: ${LOKI_S3_BUCKET}
+      bucket_lookup_type: path
+      access_key_id: ${LOKI_S3_ACCESS_KEY_ID}
+      secret_access_key: ${LOKI_S3_SECRET_ACCESS_KEY}
 
 # The other query caches inherit this per-cache limit.
 chunk_store_config:
