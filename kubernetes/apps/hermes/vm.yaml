@@ -22,14 +22,14 @@ metadata:
 spec:
   runStrategy: Always
   dataVolumeTemplates:
-    # Filled once from the same pinned Ubuntu image as the sandbox VM, then
-    # kept: packages and Hermes live on it.
+    # Filled once from the KubeVirt project's Debian 13 (trixie) cloud image,
+    # pinned by digest, then kept: packages and Hermes live on it.
     - metadata:
         name: hermes-root
       spec:
         source:
           registry:
-            url: docker://quay.io/containerdisks/ubuntu@sha256:ea164c514b308286bdc179b403298efd2d8ae549af518a82a029e1bbb027f3a4
+            url: docker://quay.io/containerdisks/debian@sha256:3218fb46ce5696fec1b1409dde8787c395eb4feae37872d76171f619fdbe0a7d
         storage:
           storageClassName: local-retain
           accessModes: [ReadWriteOnce]
@@ -58,6 +58,7 @@ spec:
           disks:
             - name: root
               disk: {bus: virtio}
+              bootOrder: 1
             - name: cloudinit
               disk: {bus: virtio}
             # Read-only disks the guest mounts by serial.
@@ -101,12 +102,12 @@ spec:
             userData: |
               #cloud-config
               hostname: hermes
-              user: ubuntu
+              user: debian
               ssh_pwauth: false
               mounts:
                 - [/dev/disk/by-id/virtio-hermes-guest, /mnt/hermes-guest, iso9660, "ro,nofail", "0", "0"]
                 # Under /root (mode 0700), so only root reaches the backup
                 # credentials; overriderockperm applies mode= to a Rock Ridge ISO.
-                - [/dev/disk/by-id/virtio-hermes-backup, /root/hermes-backup, iso9660, "ro,nofail,overriderockperm,mode=0400,dmode=0500", "0", "0"]
+                - [/dev/disk/by-id/virtio-hermes-backup, /root/hermes-backup, iso9660, "ro,nofail,overriderockperm,uid=0,gid=0,mode=0400,dmode=0500", "0", "0"]
               runcmd:
                 - [bash, /mnt/hermes-guest/provision.sh]

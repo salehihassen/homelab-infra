@@ -38,8 +38,10 @@ tools get a real machine:
   so a runaway sandbox is killed instead of the gateway. Hermes refuses to
   start a Bot Desktop with less than 1.5 GiB free (`bot_desktop.min_free_memory_mb`).
   Give sandbox containers their own limit (`docker run --memory 512m`).
-- **Disk:** Ubuntu 24.04 from the same pinned image as the sandbox VM, copied
-  once into the persistent disk by CDI. A drain shuts the VM down
+- **Disk:** Debian 13 (trixie) from the KubeVirt project's cloud image, pinned
+  by digest and copied once into the persistent disk by CDI. Debian ships no
+  snaps and doesn't confine unprivileged user namespaces, so rootless Docker
+  needs no AppArmor profile. A drain shuts the VM down
   (`evictionStrategy: None`); it starts again when its node returns.
 - **Network:** the VM's Pod forwards only SSH (from virt-api, for `virtctl
   ssh`/`scp`) and port 9120 (from the Envoy proxies). It may reach cluster
@@ -49,7 +51,7 @@ tools get a real machine:
   cluster's sites or other tailnet hosts. server-1's Caddy also serves that
   host's other private sites, so the agent can reach those, each behind its own
   sign-in. Closing that needs the policy proxy on a listener of its own.
-- **Users:** `ubuntu` (SSH keys from `hermes-ssh-keys`, sudo) for you;
+- **Users:** `debian` (SSH keys from `hermes-ssh-keys`, sudo) for you;
   `hermes` (uid 1001, no sudo) runs Hermes and its Docker daemon. Hermes's
   data is in `/home/hermes/.hermes`, its environment in `/etc/hermes`.
 
@@ -121,8 +123,8 @@ Then copy it in and import it (the domain is `POLICY_PROXY_DOMAIN` from
 `cluster-settings`):
 
 ```bash
-virtctl scp -n hermes hermes-bundle.tar.gz ubuntu@vm/hermes:hermes-bundle.tar.gz
-virtctl ssh -n hermes ubuntu@vm/hermes
+virtctl scp -n hermes hermes-bundle.tar.gz debian@vm/hermes:hermes-bundle.tar.gz
+virtctl ssh -n hermes debian@vm/hermes
 sudo hermes-import-compose ~/hermes-bundle.tar.gz <policy proxy domain>
 shred -u ~/hermes-bundle.tar.gz
 sudo systemctl start hermes-backup    # the first snapshot
@@ -131,7 +133,7 @@ sudo systemctl start hermes-backup    # the first snapshot
 The import rewrites three Compose-only addresses in every `config.yaml`: the
 policy proxy moves to its HTTPS hostname, audio-router to `127.0.0.1:8000`, and
 `dashboard.trusted_proxies` from Docker's bridge to the KubeVirt masquerade
-gateway and the Pod range. The bundle goes to `ubuntu`'s home, which the
+gateway and the Pod range. The bundle goes to `debian`'s home, which the
 `hermes` user can't read. Delete it on server-1 too (`shred -u`).
 
 Then point `hermes.PRIVATE_ZONE`'s A and AAAA records at the ingress nodes'
@@ -141,7 +143,7 @@ site, and keep the Compose project stopped. A follow-up pull request removes
 
 ## Operating it
 
-- **Shell:** `virtctl ssh -n hermes ubuntu@vm/hermes`; Hermes's CLI as
+- **Shell:** `virtctl ssh -n hermes debian@vm/hermes`; Hermes's CLI as
   `sudo -iu hermes hermes …`.
 - **Logs:** `journalctl -u hermes -u audio-router -u hermes-backup`.
 - **Screen:** the Bot Desktop pane in the Hermes web app (Watch / Take over /
@@ -159,10 +161,11 @@ site, and keep the Compose project stopped. A follow-up pull request removes
 
 `hermes-backup` copies every SQLite database under `/home/hermes` with SQLite's
 online backup, then runs `restic backup` of `/home/hermes`, `/etc/hermes` and
-audio-router's code, without Hermes's installed code, caches, logs, the Bot
-Desktop's runtime files and Docker's data. It keeps the last 14 snapshots (a
-week), one a day for 14 days, one a week for 8 weeks and one a month for 6
-months, and prunes and checks 5% of the data on Sunday mornings. Each success
+audio-router's code, without what provisioning reinstalls (Hermes's checkout,
+its Python and Node runtimes, Chromium and its venvs), caches, logs, the Bot
+Desktop's runtime files and Docker's data. It keeps the last 7 snapshots (about
+3.5 days), one a day for 7 days, one a week for 2 weeks and one a month for 1
+month, and prunes and checks 5% of the data on Sunday mornings. Each success
 writes the time to `/var/lib/hermes-backup/last-success`.
 
 Check it with `journalctl -u hermes-backup` and that file, and once a quarter
@@ -190,30 +193,41 @@ empty snapshot that would become the latest.
 4. Start again: `flux resume kustomization hermes` puts `runStrategy: Always`
    back, the VM controller recreates `hermes-root` from the template on the new
    node, and the VM boots and provisions itself as on the first start.
-5. Restore: `virtctl ssh -n hermes ubuntu@vm/hermes`, then
+5. Restore: `virtctl ssh -n hermes debian@vm/hermes`, then
    `sudo hermes-restore` (or `sudo hermes-restore <snapshot ID>`).
 
 About 20 to 30 minutes in all. The site's DNS doesn't change: the gateway
 follows the VM.
 
-## Still to prove
+## Tested, and still to prove
 
-Checked before the cutover, in this order, with the VM started against a copy
-of the data:
+A local KVM stand-in for the VM (the same pinned image, cloud-init user-data
+and serial-addressed ISO disks, under QEMU instead of KubeVirt) showed, with a
+copy of the Compose data:
 
-- [ ] Rootless Docker runs a container with a memory limit under the
-  hermes user, from Hermes's terminal tool.
-- [ ] The Bot Desktop starts and the web app shows it (the code describes the
-  Hermes Desktop viewer and browser tabs); `computer_use` and the headed browser
-  act on it. Ubuntu 24.04 confines unprivileged user namespaces, which
-  Chromium's sandbox uses; it may need an AppArmor profile like rootlesskit's.
-- [ ] `ls -l /root/hermes-backup` shows mode 0400 files, and `sudo -u hermes
-  cat /root/hermes-backup/restic-password` fails.
+- A first boot provisions it end to end; a reboot is a no-op that starts the
+  services; a changed guest disk is applied at the next boot.
+- Rootless Docker runs a container with its memory limit enforced, from
+  Hermes's terminal tool.
+- The Bot Desktop starts (Xvnc on its 0600 socket, Xfce), `computer_use`
+  screenshots it and a headed Chromium runs on it. Hermes starts Chromium with
+  `--no-sandbox` itself.
+- The backup files are root's, mode 0400, and `hermes` can't read them.
+- The import rewrites the Compose addresses, the web app answers on 9120 and
+  the policy proxy answers through its HTTPS hostname.
+- A backup (about 150 MiB without the reinstallable runtimes), then
+  `hermes-restore` into a new VM, brings back every profile's sessions and
+  files, and Hermes answers.
+
+Checked on the cluster before the cutover:
+
+- [ ] CDI fills the disk and KubeVirt's ConfigMap and Secret disks mount by
+  serial, as they did under QEMU.
 - [ ] Hermes sees the Envoy proxies' addresses within `trusted_proxies`
-  (sign-in works and logs show the client address).
+  (sign-in works and logs show the client address), and the Bot Desktop
+  viewer works through the web app.
 - [ ] The VM reaches the speech servers on 8000 and 8001 through the tailnet
   (tailnet ACLs allow the node), and the voice relay's WebSocket stays up through
   Envoy for a long, quiet session (Envoy's stream idle timeout may need a
   `ClientTrafficPolicy`).
-- [ ] A backup, then `hermes-restore` into a freshly recreated VM, brings back
-  every profile's sessions and memory.
+- [ ] A backup to the B2 bucket, then a restore from it.

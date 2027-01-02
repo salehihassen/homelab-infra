@@ -13,10 +13,12 @@ secrets=/root/hermes-backup
 work=/var/lib/hermes-backup
 stage=$work/sqlite
 home=/home/hermes
-# Paths under $home that are never backed up.
+# Paths under $home that are never backed up: caches, logs, Docker's data,
+# and what provision.sh reinstalls (Hermes's checkout, runtimes and venvs).
 skip=(
-  .cache .local/share/docker .local/share/containers
-  .hermes/hermes-agent .hermes/cache .hermes/audio_cache .hermes/image_cache
+  .cache .npm .local/share/docker .local/share/containers
+  .hermes/hermes-agent .hermes/tools .hermes/installs
+  .hermes/cache .hermes/audio_cache .hermes/image_cache
   .hermes/logs .hermes/runtime .hermes/bot-desktop
 )
 
@@ -69,7 +71,7 @@ restic backup --host hermes --tag hermes "${excludes[@]}" \
 
 # 12-hourly snapshots for a week, then daily, weekly and monthly ones.
 # Pruning (which rewrites packs on B2) runs once a week, on Sunday morning.
-forget_args=(--host hermes --tag hermes --keep-last 14 --keep-daily 14 --keep-weekly 8 --keep-monthly 6)
+forget_args=(--host hermes --tag hermes --keep-last 7 --keep-daily 7 --keep-weekly 2 --keep-monthly 1)
 if [ "$(date +%u)" = 7 ] && [ "$(date +%H)" -lt 12 ]; then
   restic forget "${forget_args[@]}" --prune
   restic check --read-data-subset=5%

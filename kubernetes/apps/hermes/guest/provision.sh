@@ -19,10 +19,13 @@ hermes_home=$home/.hermes
 # by bumping these two for new VMs.
 hermes_commit=a6d60eda2aa6d0bf59189a79647ca8e35600a141
 installer_sha256=8d965a522cc93defb2690c3928591fb0a2a8b85e8ed727efe385cf868a89068a
-# Docker's release signing key (https://docs.docker.com/engine/install/ubuntu/).
+# Docker's release signing key (https://docs.docker.com/engine/install/debian/).
 docker_key_fingerprint=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
 mkdir -p "$state"
+# One run at a time (cloud-init's and this unit's, or one by hand).
+exec 9> "$state/lock"
+flock 9
 exec > >(tee -a "$state/provision.log") 2>&1
 echo "== provision $(date -Is)"
 
@@ -36,6 +39,12 @@ if [ "${1:-}" != --force ] && [ "$(cat "$state/applied" 2>/dev/null)" = "$digest
   exit 0
 fi
 
+# First, so a run that fails part-way (a network error on the first boot,
+# when cloud-init starts it) is tried again at the next boot.
+install -m 0644 "$guest/hermes-provision.service" /etc/systemd/system/hermes-provision.service
+systemctl daemon-reload
+systemctl enable hermes-provision.service
+
 export DEBIAN_FRONTEND=noninteractive
 # Downloads go to a root-only directory, not a fixed name in /tmp that
 # another user could create first.
@@ -47,14 +56,14 @@ apt-get install -y --no-install-recommends gnupg curl ca-certificates
 # Docker's apt repository, for rootless Docker.
 install -d -m 0755 /etc/apt/keyrings
 if [ ! -s /etc/apt/keyrings/docker.asc ]; then
-  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$dl/docker.asc"
+  curl -fsSL https://download.docker.com/linux/debian/gpg -o "$dl/docker.asc"
   grep -q "^fpr:::::::::${docker_key_fingerprint}:" <<< "$(gpg --show-keys --with-colons "$dl/docker.asc")" \
     || { echo "Docker's signing key has an unexpected fingerprint" >&2; exit 1; }
   install -m 0644 "$dl/docker.asc" /etc/apt/keyrings/docker.asc
 fi
 # shellcheck source=/dev/null
 . /etc/os-release
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
   > /etc/apt/sources.list.d/docker.list
 
 apt-get update
@@ -95,19 +104,6 @@ fi
 grep -q "^$user:" /etc/subuid || usermod --add-subuids 100000-165535 "$user"
 grep -q "^$user:" /etc/subgid || usermod --add-subgids 100000-165535 "$user"
 
-# Ubuntu 24.04 confines unprivileged user namespaces; rootlesskit needs one.
-cat > /etc/apparmor.d/usr.bin.rootlesskit <<'EOF'
-abi <abi/4.0>,
-include <tunables/global>
-
-"/usr/bin/rootlesskit" flags=(unconfined) {
-  userns,
-
-  include if exists <local/usr.bin.rootlesskit>
-}
-EOF
-apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
-
 # Let rootless containers take CPU and IO limits (memory and pids work by
 # default), and cap everything the hermes user's systemd starts, its Docker
 # containers included, so a sandbox can't starve Hermes.
@@ -137,6 +133,8 @@ fi
 as_user systemctl --user enable --now docker.service
 
 # Hermes, from its installer at the pinned commit (checked before it runs).
+# --non-interactive skips its setup and gateway-service stages: hermes.service
+# below runs the gateway instead.
 # A later `hermes update` moves the checkout; this only installs a missing one.
 if [ ! -x "$hermes_home/hermes-agent/.hermes/bin/hermes" ]; then
   curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/${hermes_commit}/scripts/install.sh" \
@@ -148,7 +146,7 @@ if [ ! -x "$hermes_home/hermes-agent/.hermes/bin/hermes" ]; then
   chmod 0755 "$dl"
   as_user bash "$dl/hermes/install.sh" --commit "$hermes_commit" \
     --dir "$hermes_home/hermes-agent" --hermes-home "$hermes_home" \
-    --non-interactive --no-gateway-service
+    --non-interactive
 fi
 
 # audio-router: its code and settings arrive with the import, its Python
