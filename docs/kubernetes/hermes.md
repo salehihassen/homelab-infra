@@ -78,8 +78,10 @@ Bump `hermes_commit` and `installer_sha256` there for the next new VM.
 
 ## Before the first start
 
-1. **B2:** VMs share one private bucket (no lifecycle rules; restic prunes),
-   each in its own folder, `vms/<vm>/`. Create an application key limited to
+1. **B2:** the cluster's private bucket holds one prefix per kind of data
+   (`loki/` for Loki, `vms/<vm>/` for each VM), nothing at its root. restic
+   prunes its own repository; the bucket's rule that purges hidden versions
+   is fine. Create an application key limited to
    that bucket and to the prefix `vms/hermes/` (no leading slash, with the
    trailing one), with read and write access; restic needs delete to prune.
    Pick a restic password and keep it in the password manager too: without it
@@ -163,10 +165,14 @@ site, and keep the Compose project stopped. A follow-up pull request removes
 ## Backups and recovery
 
 `hermes-backup` copies every SQLite database under `/home/hermes` with SQLite's
-online backup, then runs `restic backup` of `/home/hermes`, `/etc/hermes` and
-audio-router's code, without what provisioning reinstalls (Hermes's checkout,
-its Python and Node runtimes, Chromium and its venvs), caches, logs, the Bot
-Desktop's runtime files and Docker's data. It keeps the last 7 snapshots (about
+online backup, as the `hermes` user (so root never opens paths that user
+controls; a database that can't be copied is backed up as it is), then runs
+`restic backup` of `/home/hermes`, `/etc/hermes` and audio-router's code. Left
+out, for the Hermes root and every profile, as Hermes's own backup does: what
+provisioning reinstalls (Hermes's checkout, its runtimes, Chromium and venvs),
+logs, caches other than the media sent to or from you and the citations
+ledger, the Bot Desktop's runtime and browser profiles (saved site logins
+aren't backed up; sign in again after a restore) and Docker's data. It keeps the last 7 snapshots (about
 3.5 days), one a day for 7 days, one a week for 2 weeks and one a month for 1
 month, and prunes and checks 5% of the data on Sunday mornings. Each success
 writes the time to `/var/lib/hermes-backup/last-success`.
@@ -213,8 +219,7 @@ copy of the Compose data:
 - Rootless Docker runs a container with its memory limit enforced, from
   Hermes's terminal tool.
 - The Bot Desktop starts (Xvnc on its 0600 socket, Xfce), `computer_use`
-  screenshots it and a headed Chromium runs on it. Hermes starts Chromium with
-  `--no-sandbox` itself.
+  screenshots it and a headed Chromium runs on it.
 - The backup files are root's, mode 0400, and `hermes` can't read them.
 - The import rewrites the Compose addresses, the web app answers on 9120 and
   the policy proxy answers through its HTTPS hostname.

@@ -102,7 +102,6 @@ spec:
             userData: |
               #cloud-config
               hostname: hermes
-              user: debian
               ssh_pwauth: false
               mounts:
                 - [/dev/disk/by-id/virtio-hermes-guest, /mnt/hermes-guest, iso9660, "ro,nofail", "0", "0"]

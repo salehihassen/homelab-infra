@@ -23,14 +23,28 @@ installer_sha256=8d965a522cc93defb2690c3928591fb0a2a8b85e8ed727efe385cf868a89068
 docker_key_fingerprint=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
 mkdir -p "$state"
-# One run at a time (cloud-init's and this unit's, or one by hand).
-exec 9> "$state/lock"
-flock 9
+# One run at a time (cloud-init's and this unit's, or one by hand). flock
+# holds the lock and closes it for the script, so no child (some run as the
+# hermes user) inherits it.
+if [ "${HERMES_PROVISION_LOCKED:-}" != 1 ]; then
+  exec env HERMES_PROVISION_LOCKED=1 flock --close "$state/lock" bash "$0" "$@"
+fi
 exec > >(tee -a "$state/provision.log") 2>&1
+tee_pid=$!
+dl=""
+# Let tee write the last lines before the script (and its unit) exits.
+cleanup() {
+  if [ -n "$dl" ]; then rm -rf "$dl"; fi
+  exec >&- 2>&-
+  wait "$tee_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
 echo "== provision $(date -Is)"
 
 mountpoint -q "$guest" || mount "$guest"
+# Admin homes closed to the hermes user: the Compose bundle lands in one.
 chmod 0700 /root
+if [ -d /home/debian ]; then chmod 0700 /home/debian; fi
 mountpoint -q /root/hermes-backup || mount /root/hermes-backup || echo "warning: no hermes-backup disk; backups will fail"
 
 digest="$(cd "$guest" && sha256sum -- * | sha256sum | cut -d' ' -f1)"
@@ -49,7 +63,6 @@ export DEBIAN_FRONTEND=noninteractive
 # Downloads go to a root-only directory, not a fixed name in /tmp that
 # another user could create first.
 dl="$(mktemp -d)"
-trap 'rm -rf "$dl"' EXIT
 apt-get update
 apt-get install -y --no-install-recommends gnupg curl ca-certificates
 
@@ -136,7 +149,9 @@ as_user systemctl --user enable --now docker.service
 # --non-interactive skips its setup and gateway-service stages: hermes.service
 # below runs the gateway instead.
 # A later `hermes update` moves the checkout; this only installs a missing one.
-if [ ! -x "$hermes_home/hermes-agent/.hermes/bin/hermes" ]; then
+# The installer writes .hermes-bootstrap-complete last, so a run that failed
+# part-way is run again.
+if [ ! -f "$hermes_home/hermes-agent/.hermes-bootstrap-complete" ]; then
   curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/${hermes_commit}/scripts/install.sh" \
     -o "$dl/install.sh"
   printf '%s  %s\n' "$installer_sha256" "$dl/install.sh" | sha256sum --check --strict
@@ -152,10 +167,10 @@ fi
 # audio-router: its code and settings arrive with the import, its Python
 # environment comes from here.
 install -d -m 0755 /opt/audio-router
-if [ ! -x /opt/audio-router/.venv/bin/python ]; then
-  python3 -m venv /opt/audio-router/.venv
-  /opt/audio-router/.venv/bin/pip install --no-cache-dir aiohttp==3.12.15
-fi
+[ -x /opt/audio-router/.venv/bin/python ] || python3 -m venv /opt/audio-router/.venv
+# Checked by import, so a pip install that failed part-way runs again.
+/opt/audio-router/.venv/bin/python -c 'import aiohttp' 2>/dev/null \
+  || /opt/audio-router/.venv/bin/pip install --no-cache-dir aiohttp==3.12.15
 install -d -m 0700 /etc/hermes /etc/hermes/audio-router /var/lib/hermes-backup
 
 # Scripts and units from this disk.

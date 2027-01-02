@@ -20,7 +20,7 @@ render() {
     -e "s|\${CONTAINER_REGISTRY}|ghcr.io/example|g" -e "s|\${DOCKER_HUB_REGISTRY}|docker.io/example|g" \
     -e "s|\${PRIVATE_ZONE}|private.example|g" -e "s|\${POSTGRES_BACKUP_BUCKET}|backups-example|g" \
     -e "s|\${POSTGRES_BACKUP_ENDPOINT}|https://s3.example.com|g" \
-    -e "s|\${COMPOSE_HOST_ADDRESS}|192.0.2.10|g" -e "s|\${POLICY_PROXY_DOMAIN}|proxy.private.example|g"
+    -e "s|\${COMPOSE_HOST_ADDRESS}|192.0.2.10|g" -e "s|\${SPEECH_HOST_ADDRESS}|192.0.2.11|g" -e "s|\${POLICY_PROXY_DOMAIN}|proxy.private.example|g"
 }
 
 check_schemas() {
