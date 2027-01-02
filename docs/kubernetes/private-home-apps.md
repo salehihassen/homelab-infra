@@ -94,8 +94,9 @@ $K -n postgres create secret generic postgres-backup \
   --from-file=ACCESS_KEY_ID=<key-id-file> --from-file=ACCESS_SECRET_KEY=<key-file>
 ```
 
-Flux then installs the operator, waits until the Cluster, role and database
-are ready, and only then applies Quotes.
+Flux then installs the operator, waits until the Cluster has a settled
+primary and the role and database are applied, and only then applies Quotes.
+A standby that is down doesn't hold the apps back.
 
 ## Moving Quotes' data from server-1
 

@@ -39,9 +39,9 @@ spec:
   healthCheckExprs:
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster
-      # Temporary while a storage node is offline: a settled primary is enough,
-      # so a missing standby does not hold back the apps. Restore the Cluster's
-      # own Ready condition once both instances are back.
+      # A settled primary is enough: the Cluster's own Ready condition waits
+      # for every instance, so one node's outage would hold back every app
+      # that depends on postgres, although the primary serves them.
       current: >-
         has(status.readyInstances) && status.readyInstances >= 1 &&
         has(status.currentPrimary) && has(status.targetPrimary) &&

@@ -54,7 +54,7 @@ last only until the Pod is replaced. Change them in
 
 ## Moving it from server-1
 
-Flux's `email-assist` Kustomization starts **suspended**: started against an
+Flux's `email-assist` Kustomization started **suspended**: started against an
 empty database, the app would index every mailbox again and spend AI calls on
 mail that is already scored. The role and database are created with the rest
 of `postgres`, so its password Secret has to exist before Flux applies them.
@@ -139,6 +139,8 @@ The cluster role gets a new password; server-1's stays as it is.
    curl --resolve email-assist.<zone>:443:<node-tailscale-ip> https://email-assist.<zone>/health
    ```
 
+   For a node's IPv6 address, bracket it: `...:443:[<address>]`.
+
    Then point `email-assist` at the ingress nodes with its own A and AAAA
    records ([gateway.md](gateway.md#adding-a-site)), sign in, and refresh
    both mailboxes.
@@ -148,9 +150,15 @@ PostgreSQL as the pre-move copy, until a separate change removes them.
 
 ## Rolling back
 
-Until that change, the Compose copy can take over again: suspend Flux's
-`email-assist` Kustomization (once `suspend` is gone from Git, this lasts)
-and scale the Deployment to 0, point DNS back at server-1, and
-`docker compose start email-assist-imap-socket email-assist`.
+Until that change, the Compose copy can take over again:
+
+1. Suspend Flux's `email-assist` Kustomization (once `suspend` is gone from
+   Git, this lasts) and scale the Deployment to 0. Wait until its Pod is
+   gone, so the two copies never index at once.
+2. Delete `email-assist`'s own A and AAAA records, so the zone's wildcard
+   points it at server-1 again.
+3. On server-1, from `<repo checkout>/hosts/server-1`:
+   `docker compose start email-assist-imap-socket email-assist`.
+
 Mail scored in the cluster after the move is then missing from server-1's
 copy until the app rescans it.
