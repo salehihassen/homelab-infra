@@ -55,7 +55,7 @@ kubernetes:
         urls: [hermes.PRIVATE_ZONE]
         exposure: [tailnet]
         inputs: KubeVirt VM on the node labelled homelab.example/hermes (root disk local-retain); Secrets hermes/hermes-ssh-keys and hermes/hermes-backup; SPEECH_HOST_ADDRESS in cluster-settings; data imported from server-1's /opt/hermes (docs/kubernetes/hermes.md)
-        backup: restic from inside the VM to its own B2 bucket every 12 hours
+        backup: restic from inside the VM to vms/hermes/ in the VMs' shared B2 bucket every 12 hours
         status: Flux Kustomization suspended until the data has moved from server-1
       postgres:
         urls: []

@@ -26,7 +26,7 @@ tools get a real machine:
 | Site | `hermes.PRIVATE_ZONE` through the cluster's [HTTPS gateway](gateway.md) |
 | Node | the one labelled `homelab.example/hermes=true` (server-4 to start; server-5 is the fallback) |
 | Disk | `hermes-root`, 30 GiB, `local-retain` on that node |
-| Backups | restic to a dedicated B2 bucket, 03:00 and 15:00 (`hermes-backup.timer`) |
+| Backups | restic to `vms/hermes/` in the VMs' shared B2 bucket, 03:00 and 15:00 (`hermes-backup.timer`) |
 | Inputs created by hand | node label; Secrets `hermes/hermes-ssh-keys` and `hermes/hermes-backup`; `SPEECH_HOST_ADDRESS` in `cluster-settings`; DNS records |
 
 ## The VM
@@ -78,15 +78,18 @@ Bump `hermes_commit` and `installer_sha256` there for the next new VM.
 
 ## Before the first start
 
-1. **B2:** create a bucket for Hermes alone (private, no lifecycle rules; restic
-   prunes) and an application key restricted to it. Pick a restic password and
-   keep it in the password manager too: without it the backups can't be read.
+1. **B2:** VMs share one private bucket (no lifecycle rules; restic prunes),
+   each in its own folder, `vms/<vm>/`. Create an application key limited to
+   that bucket and to the prefix `vms/hermes/` (no leading slash, with the
+   trailing one), with read and write access; restic needs delete to prune.
+   Pick a restic password and keep it in the password manager too: without it
+   the backups can't be read.
 2. **Namespace and Secrets** (Flux adopts the namespace later):
    ```bash
    kubectl create namespace hermes
    kubectl -n hermes create secret generic hermes-ssh-keys --from-file=admin=<your SSH public key file>
    kubectl -n hermes create secret generic hermes-backup \
-     --from-file=restic-repository=<file: s3:https://s3.<region>.backblazeb2.com/<bucket>/hermes> \
+     --from-file=restic-repository=<file: s3:https://s3.<region>.backblazeb2.com/<bucket>/vms/hermes> \
      --from-file=restic-password=<file> \
      --from-file=aws-access-key-id=<file: B2 key ID> \
      --from-file=aws-secret-access-key=<file: B2 application key>
@@ -230,4 +233,5 @@ Checked on the cluster before the cutover:
   (tailnet ACLs allow the node), and the voice relay's WebSocket stays up through
   Envoy for a long, quiet session (Envoy's stream idle timeout may need a
   `ClientTrafficPolicy`).
-- [ ] A backup to the B2 bucket, then a restore from it.
+- [ ] A backup to B2 (the first run creates the repository), then a restore
+  from it.
